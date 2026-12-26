@@ -53,6 +53,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   const [attempt, setAttempt] = useState(0);
   const [uploadAttempt, setUploadAttempt] = useState(0);
   const [pendingFile, setPendingFile] = useState<Blob>();
+  const [savedPreview, setSavedPreview] = useState<Blob>();
   const [preview, setPreview] = useState('');
   const [upload, setUpload] = useState<{ id: string; name: string }>();
   const [removal, setRemoval] = useState(false);
@@ -85,11 +86,12 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   }, [editing]);
 
   useEffect(() => {
-    if (!pendingFile) { setPreview(''); return; }
-    const url = URL.createObjectURL(pendingFile);
+    const file = pendingFile ?? savedPreview;
+    if (!file) { setPreview(''); return; }
+    const url = URL.createObjectURL(file);
     setPreview(url);
     return () => URL.revokeObjectURL(url);
-  }, [pendingFile]);
+  }, [pendingFile, savedPreview]);
 
   function setResult(index: number, key: keyof Result, value: string) {
     setProfile((current) => ({ ...current, results: current.results.map((result, position) =>
@@ -149,6 +151,8 @@ export function Editor({ editing = false }: { editing?: boolean }) {
           profile, revision: edit.revision, uploadId: attachment, removePhoto: removal,
         }, 'PUT', token);
         setEdit({ ...edit, ...updated, photo: updated.photo, profile });
+        if (attachment) setSavedPreview(pendingFile);
+        else if (removal) setSavedPreview(undefined);
         setUpload(undefined);
         setPendingFile(undefined);
         setPreview('');

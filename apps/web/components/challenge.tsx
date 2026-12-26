@@ -23,7 +23,7 @@ declare global {
 
 export function Challenge({ action, onToken }: { action: Action; onToken: (token: string) => void }) {
   const key = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
-  const local = process.env.NODE_ENV === 'development' && !key;
+  const local = process.env.NODE_ENV === 'development';
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const container = useRef<HTMLDivElement>(null);

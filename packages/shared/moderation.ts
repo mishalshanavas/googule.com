@@ -26,9 +26,12 @@ function words(value: string) {
 function matches(value: string, entries: string[]) {
   const normalized = words(value);
   const compact = normalized.replaceAll(' ', '');
+  const spaced = ' ' + normalized + ' ';
   return entries.some((entry) => {
     const phrase = words(entry);
-    return (' ' + normalized + ' ').includes(' ' + phrase + ' ') || compact === phrase.replaceAll(' ', '');
+    const joined = phrase.replaceAll(' ', '');
+    return spaced.includes(' ' + phrase + ' ') || compact === joined ||
+      spaced.includes(' ' + [...joined].join(' ') + ' ');
   });
 }
 

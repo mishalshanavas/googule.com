@@ -8,7 +8,7 @@ import type { NameRecord, SavedProfile, Store } from './store';
 import { ApiError, nameInput, profileInput, record, uploadId, writeName } from './validation';
 
 const NO_CACHE = 'no-store';
-const PUBLIC_CACHE = 'public, max-age=0, s-maxage=60, must-revalidate';
+const PUBLIC_CACHE = 'public, max-age=0, s-maxage=60, must-revalidate, stale-if-error=0';
 const fallbackDigest = tokenHash('invalid');
 const limits = { create: 3, upload: 5, report: 10 };
 const NOINDEX = { 'x-robots-tag': 'noindex, nofollow' };
@@ -69,9 +69,12 @@ function preview(origin: string, name?: string, lookup?: Lookup) {
     ? lookup.profile.results[0].snippet
     : 'A fictional search page from Googule.');
   const link = escapeHtml(origin + (visible ? searchPath(name) : '/'));
+  const thumbnail = lookup?.status === 'published' && lookup.hasPhoto && name
+    ? '<meta property="og:image" content="' + escapeHtml(origin + '/api/photo' + searchPath(name).slice('/search'.length)) + '">'
+    : '';
   const html = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="robots" content="noindex,nofollow">' +
     '<title>' + title + '</title><meta property="og:type" content="website"><meta property="og:title" content="' + title +
-    '"><meta property="og:description" content="' + summary + '"><meta property="og:url" content="' + link + '">' +
+    '"><meta property="og:description" content="' + summary + '"><meta property="og:url" content="' + link + '">' + thumbnail +
     '<meta name="twitter:card" content="summary"><body><h1>' + title + '</h1><p>' + summary +
     '</p><p><a href="' + link + '">Open Googule</a></p><footer>' + escapeHtml(FOOTER) + '</footer></body></html>';
   return new Response(html, { headers: { ...headers, ...NOINDEX, 'content-type': 'text/html; charset=utf-8', 'cache-control': PUBLIC_CACHE } });
@@ -129,8 +132,11 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
 
       if (read && ['/api/profile', '/api/photo', '/api/preview'].includes(path)) {
         const q = firstName(url.searchParams);
-        if (path === '/api/preview' && !q) return preview(origin);
-        const name = nameInput(q);
+        let name: string;
+        try { name = nameInput(q); } catch (error) {
+          if (path === '/api/preview' && error instanceof ApiError) return preview(origin);
+          throw error;
+        }
         const row = blockedName(name) ? undefined : await store.lookup(name);
         const lookup = publicView(name, row);
         if (path === '/api/preview') return preview(origin, name, lookup);

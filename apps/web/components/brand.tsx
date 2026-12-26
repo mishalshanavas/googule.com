@@ -17,13 +17,12 @@ export function SearchBox({ initial = '', home = false }: { initial?: string; ho
       event.preventDefault();
       window.location.assign(searchPath(name));
     }}>
-    <label className="search-field">
+    <div className="search-field">
       <span className="magnifier" aria-hidden="true" />
-      <span className="sr-only">Search a name</span>
-      <input name="q" value={name} onChange={(event) => setName(event.target.value)} placeholder={home ? 'Enter a name' : 'Search a name'}
+      <input aria-label="Search a name" name="q" value={name} onChange={(event) => setName(event.target.value)} placeholder={home ? 'Enter a name' : 'Search a name'}
         maxLength={MAX_NAME_LENGTH} required autoComplete="off" />
       {!home && <button className="compact-submit" aria-label="Search">Search</button>}
-    </label>
+    </div>
     {home && <div className="home-actions">
       <button className="primary">Googule Search</button>
       <button className="secondary" formAction="/create" onClick={(event) => {
