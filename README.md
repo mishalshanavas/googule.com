@@ -1,6 +1,6 @@
 # Googule
 
-Googule is a parody search engine. It accepts copied search URLs such as `https://googule.com/search?q=mishal&oq=mishal` and uses the first `q`. Each search page has a clean share link. Saved parody profiles show the results their authors wrote. For names without a profile, the page shows live web results and an option to create a profile. Anyone who creates a profile receives a private edit link that can be saved and reused.
+Googule is a parody search engine. It accepts copied search URLs such as `https://googule.com/search?q=mishal&oq=mishal` and uses the first `q`. Each search page has a clean share link. Saved parody profiles show the results their authors wrote. For names without a profile, the page shows an empty state with an option to create a profile. Anyone who creates a profile receives a private edit link that can be saved and reused.
 
 ## Local development
 
@@ -13,9 +13,11 @@ npm test
 npm run check
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The frontend and API run on the same origin. Profiles, reports and uploads are stored in memory and reset when the server stops. Local verification uses a development-only stub. Production requires real Turnstile verification.
+Open [http://localhost:3000](http://localhost:3000). The frontend and API run on the same origin. The development homepage links to four fictional profiles seeded at startup. Profiles, reports and uploads are stored in memory and reset when the server stops. Local verification uses a development-only stub. Production requires real Turnstile verification.
 
 A local report uses the connection address. The API tests supply distinct verified addresses to exercise the three-reporter threshold. The build produces a static export in `apps/web/out`.
+
+Demo result photos use the [Pexels license](https://www.pexels.com/license/). Photos by [Halil İbrahim Özcan](https://www.pexels.com/photo/white-clouds-and-blue-sky-13534943/), [Kate Amos](https://www.pexels.com/photo/close-up-shot-of-a-pen-on-a-notebook-5952015/), [Emanuel Rodríguez](https://www.pexels.com/photo/a-close-up-shot-of-a-succulent-plant-6079563/), [Nic Wood](https://www.pexels.com/photo/spanner-28266874/), and [Jess Bailey Designs](https://www.pexels.com/photo/stack-of-thick-books-on-table-2002217/).
 
 ## Deploy in two passes
 
@@ -115,7 +117,7 @@ curl -fsS "$BASE/api/profile?q=MISHAL&q=ignored&oq=ignored"
 - Expect the Next.js shell and `noindex` on the browser response. Expect Open Graph HTML, the primary name and `noindex` for Slackbot. Confirm an unrecognized bot receives the shell. Repeating a public GET within 60 seconds can yield an edge hit. A browser response must never render the crawler document.
 - Create a disposable profile in the browser and verify a signed `POST` succeeds. Open and reload its private edit link, then save with a signed `PUT`. Confirm the token disappears from the address bar and that private reads carry `Cache-Control: no-store`. Try an unsigned POST and a mismatched or missing edit token. Confirm actionable errors and no profile changes.
 - Upload a photo and watch the browser's direct S3 PUT. Confirm the presigned URL rejects a different length or content type and a second PUT. Save the profile and confirm the pending photo is absent from `/api/photo` and from the Open Graph document. Use operator approval to publish it and repeat the reads.
-- Warm the profile, photo and Slackbot responses. Report the disposable name from three distinct public IP addresses with fresh Turnstile challenges. Repeat one IP first to confirm deduplication. Within 60 seconds of the third distinct report, expect the profile status `unavailable`, a photo 404 and a generic crawler preview. Repeat with a name that has no profile and check that the web search link disappears. Link-preview services may keep a copy after Googule's own cache expires.
+- Warm the profile, photo and Slackbot responses. Report the disposable name from three distinct public IP addresses with fresh Turnstile challenges. Repeat one IP first to confirm deduplication. Within 60 seconds of the third distinct report, expect the profile status `unavailable`, a photo 404 and a generic crawler preview. Repeat with a name that has no profile and verify the same unavailable status. Link-preview services may keep a copy after Googule's own cache expires.
 
 ## Moderation
 

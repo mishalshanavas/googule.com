@@ -190,7 +190,7 @@ export function googuleStack(app: App, live: boolean) {
           ...staticBehavior, pathPattern, cachePolicyId: searchCache.cachePolicyId,
           responseHeadersPolicyId: searchSecurity.responseHeadersPolicyId,
         })),
-        ...['/api/profile', '/api/photo', '/api/web'].map((pathPattern) => ({
+        ...['/api/profile', '/api/photo'].map((pathPattern) => ({
           ...apiBehavior, pathPattern, cachePolicyId: publicApi.cachePolicyId,
         })),
         { ...apiBehavior, pathPattern: '/api/*' },

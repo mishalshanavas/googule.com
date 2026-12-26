@@ -46,7 +46,7 @@ function handler(event) {
     headers['x-googule-viewer-ip'] = { value: event.viewer.ip };
     if (read) {
       delete headers['x-amz-content-sha256'];
-      if (path === '/api/profile' || path === '/api/photo' || path === '/api/web') request.querystring = firstQuery(querystring);
+      if (path === '/api/profile' || path === '/api/photo') request.querystring = firstQuery(querystring);
     } else if (request.method === 'POST' || request.method === 'PUT') {
       const hash = headers['x-amz-content-sha256'];
       if (!hash || hash.multiValue || !/^[0-9a-f]{64}$/.test(hash.value)) {

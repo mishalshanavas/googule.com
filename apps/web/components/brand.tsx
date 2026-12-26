@@ -3,28 +3,10 @@
 import { useRef, useState } from 'react';
 import { MAX_NAME_LENGTH, normalizeName, searchPath } from '../../../packages/shared/profile';
 
-const LETTERS = [
-  ['G', 'blue'],
-  ['o', 'red'],
-  ['o', 'yellow'],
-  ['g', 'blue'],
-  ['u', 'green'],
-  ['l', 'red'],
-  ['e', 'yellow'],
-] as const;
-
 export function Brand({ size = 'header' }: { size?: 'home' | 'header' }) {
   return <a className={'wordmark wordmark-' + size} href="/" aria-label="Googule home">
-    {LETTERS.map(([letter, color], index) =>
-      <span key={index} className={'letter letter-' + color} aria-hidden="true">{letter}</span>)}
-  </a>;
-}
-
-export function AppsButton() {
-  return <a className="apps-button" href="/create" aria-label="Create a profile" title="Create a profile">
-    <span className="apps-grid" aria-hidden="true">
-      {Array.from({ length: 9 }, (_, index) => <i key={index} />)}
-    </span>
+    <span className="brand-mark" aria-hidden="true">G</span>
+    <span aria-hidden="true">Googule</span>
   </a>;
 }
 
@@ -55,8 +37,8 @@ export function SearchBox({ initial = '', home = false }: { initial?: string; ho
       {home ? <a className="plus-btn" href="/create" aria-label="Create a profile" title="Create a profile">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg>
       </a> : null}
-      <input ref={input} aria-label="Search a name" name="q" value={name} onChange={(event) => setName(event.target.value)}
-        placeholder="" maxLength={MAX_NAME_LENGTH} required autoComplete="off" autoFocus={home} />
+      <input ref={input} aria-label="Search" name="q" value={name} onChange={(event) => setName(event.target.value)}
+        placeholder="Search for a profile" maxLength={MAX_NAME_LENGTH} required autoComplete="off" autoFocus={home} />
       {name && <button type="button" className="clear-search" aria-label="Clear search" onClick={() => {
         setName('');
         input.current?.focus();
@@ -69,12 +51,6 @@ export function SearchBox({ initial = '', home = false }: { initial?: string; ho
     </div>
     {home && <div className="home-actions">
       <button className="home-btn">Googule Search</button>
-      <button className="home-btn" formAction="/create" onClick={(event) => {
-        if (!event.currentTarget.form?.reportValidity()) return;
-        event.preventDefault();
-        if (hasName) window.location.assign('/create' + searchPath(name).slice('/search'.length));
-      }}>I’m Feeling Famous</button>
-      <a className="home-btn" href="/create">Create profile</a>
     </div>}
   </form>;
 }

@@ -4,7 +4,6 @@ import { blockedName } from '../../packages/shared/moderation';
 import { FOOTER } from '../../packages/shared/copy';
 import { EDIT_HEADER, createToken, tokenHash, verifyToken, viewerKey, type Action, type VerifyChallenge } from './auth';
 import { sanitizePhoto, type Photos, type MemoryPhotos } from './photos';
-import { searchWeb, type WebSearch } from './web';
 import type { NameRecord, SavedProfile, Store } from './store';
 import { ApiError, nameInput, profileInput, record, uploadId, writeName } from './validation';
 
@@ -69,7 +68,7 @@ function preview(origin: string, name?: string, lookup?: Lookup) {
   const summary = escapeHtml(lookup?.status === 'published'
     ? lookup.profile.results[0].snippet
     : lookup?.status === 'missing'
-      ? 'Open web results or create a Googule profile for this name.'
+      ? 'No results found. Create a Googule profile for this name.'
       : 'Parody search from Googule.');
   const link = escapeHtml(origin + (visible ? searchPath(name) : '/'));
   const thumbnail = lookup?.status === 'published' && lookup.hasPhoto && name
@@ -90,10 +89,9 @@ interface Config {
   ipSecret: string;
   verify: VerifyChallenge;
   localUploads?: MemoryPhotos;
-  webSearch?: WebSearch;
 }
 
-export function buildApi({ store, photos, origin, ipSecret, verify, localUploads, webSearch = searchWeb }: Config) {
+export function buildApi({ store, photos, origin, ipSecret, verify, localUploads }: Config) {
   async function authenticate(id: string, req: Request) {
     const name = await store.nameForId(id);
     const row = name ? await store.lookup(name) : undefined;
@@ -133,16 +131,6 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
       const path = url.pathname;
       const read = req.method === 'GET' || req.method === 'HEAD';
       const edit = new RegExp('^/api/(edit|profile)/(' + ID_PATTERN.source.slice(1, -1) + ')$').exec(path);
-
-      if (read && path === '/api/web') {
-        const name = nameInput(firstName(url.searchParams));
-        if (blockedName(name)) throw new ApiError(404, 'This name is unavailable.');
-        try {
-          return json(await webSearch(name), 200, { 'cache-control': PUBLIC_CACHE });
-        } catch {
-          throw new ApiError(503, 'Live results are temporarily unavailable. Try again shortly.');
-        }
-      }
 
       if (read && ['/api/profile', '/api/photo', '/api/preview'].includes(path)) {
         const q = firstName(url.searchParams);

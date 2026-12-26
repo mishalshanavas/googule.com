@@ -1,28 +1,37 @@
-import type { Profile, Result } from '../../../packages/shared/profile';
+import { ArrowRight, ChevronDown, Globe, Search } from 'lucide-react';
+import { MAX_NAME_LENGTH, searchPath, type Panel, type PanelFact, type Profile, type Result } from '../../../packages/shared/profile';
 
-function siteLabel(displayUrl: string) {
-  return displayUrl.split(/[/?#]/)[0] || displayUrl;
-}
+const sourcePhotos = new Map([
+  ['cloud-atlas.example', '/source-photos/cloud-atlas.webp'],
+  ['field-notes.example', '/source-photos/field-notes.webp'],
+  ['teacup-greenhouse.example', '/source-photos/teacup-greenhouse.webp'],
+  ['second-wind.example', '/source-photos/second-wind.webp'],
+  ['matchbox-library.example', '/source-photos/matchbox-library.webp'],
+]);
 
-function crumbUrl(displayUrl: string) {
-  return displayUrl.replace(/^https?:\/\//, '').split(/[/?#]/).filter(Boolean).join(' › ');
-}
+function ResultSource({ displayUrl }: { displayUrl: string }) {
+  const parts = displayUrl.trim().replace(/^https?:\/\//i, '').split(/[/?#]/);
+  const site = parts[0].toLowerCase().replace(/^www\./, '').replace(/:\d+$/, '').replace(/\.$/, '');
+  const photo = sourcePhotos.get(site);
+  const hue = Array.from(site).reduce((value, letter) => (value * 31 + (letter.codePointAt(0) ?? 0)) % 360, 0);
+  const monogram = Array.from(site.split('.')[0].replace(/[^\p{L}\p{N}]/gu, '').toUpperCase()).slice(0, 2).join('');
 
-function markLetter(displayUrl: string) {
-  const label = siteLabel(displayUrl).replace(/^www\./i, '');
-  return (label[0] || 'G').toUpperCase();
+  return <div className="result-source">
+    <span className="source-mark" aria-hidden="true"
+      style={{ backgroundColor: `hsl(${hue} 72% 91%)`, color: `hsl(${hue} 65% 26%)` }}>
+      {photo ? <img src={photo} alt="" width={32} height={32} /> : monogram || <Globe size={16} />}
+    </span>
+    <span className="source-text">
+      <span className="source-name">{parts[0]}</span>
+      <span className="display-url">{parts.filter(Boolean).join(' › ')}</span>
+    </span>
+  </div>;
 }
 
 export function ResultCards({ results, start = 0 }: { results: Result[]; start?: number }) {
   return <ol className="result-list" start={start + 1}>
     {results.map((result, index) => <li className="result-card" key={start + index}>
-      <div className="result-source">
-        <span className="source-mark" aria-hidden="true">{markLetter(result.displayUrl)}</span>
-        <span className="source-text">
-          <span className="source-name">{siteLabel(result.displayUrl)}</span>
-          <span className="display-url">{crumbUrl(result.displayUrl)}</span>
-        </span>
-      </div>
+      <ResultSource displayUrl={result.displayUrl} />
       <h3 className="result-title">{result.url
         ? <a href={result.url} target="_blank" rel="noopener noreferrer">{result.title}</a>
         : <span>{result.title}</span>}</h3>
@@ -39,53 +48,6 @@ export function ImageGrid({ images }: { images: { title: string; url: string; th
       <span>{image.title}</span>
     </a>)}
   </div>;
-}
-
-export function ImagePack({ images, href }: { images: { title: string; url: string; thumb: string }[]; href: string }) {
-  if (!images.length) return null;
-  return <section className="image-pack" aria-labelledby="image-pack">
-    <div className="image-pack-head">
-      <h2 id="image-pack">Images</h2>
-      <a href={href}>More images</a>
-    </div>
-    <div className="image-pack-row">
-      {images.slice(0, 8).map((image) => <a className="image-pack-card" key={image.thumb} href={image.url} target="_blank" rel="noopener noreferrer">
-        <img src={image.thumb} alt={image.title} />
-      </a>)}
-    </div>
-  </section>;
-}
-
-export function MediaCards({ results, images, shorts = false }: { results: Result[]; images?: { title: string; url: string; thumb: string }[]; shorts?: boolean }) {
-  if (shorts) {
-    return <div className="shorts-row">
-      {results.map((result, index) => {
-        const thumb = images?.[index % (images.length || 1)]?.thumb;
-        const body = <>
-          <span className="media-thumb">{thumb && <img src={thumb} alt="" />}<span className="media-play" aria-hidden="true">▶</span></span>
-          <span>{result.title}</span>
-        </>;
-        return result.url
-          ? <a className="short-card" key={index} href={result.url} target="_blank" rel="noopener noreferrer">{body}</a>
-          : <div className="short-card" key={index}>{body}</div>;
-      })}
-    </div>;
-  }
-  return <ol className="media-list">
-    {results.map((result, index) => {
-      const thumb = images?.[index % (images.length || 1)]?.thumb;
-      return <li className="media-card" key={index}>
-        <span className="media-thumb">{thumb && <img src={thumb} alt="" />}<span className="media-play" aria-hidden="true">▶</span></span>
-        <div>
-          <span className="display-url">{result.displayUrl}</span>
-          <h3 className="result-title">{result.url
-            ? <a href={result.url} target="_blank" rel="noopener noreferrer">{result.title}</a>
-            : <span>{result.title}</span>}</h3>
-          <p className="result-snippet">{result.snippet}</p>
-        </div>
-      </li>;
-    })}
-  </ol>;
 }
 
 export function KnowledgePanel({ panel, photo, photoLabel }: { panel?: Profile['panel']; photo?: string; photoLabel?: string }) {
@@ -107,43 +69,62 @@ export function KnowledgePanel({ panel, photo, photoLabel }: { panel?: Profile['
   </aside>;
 }
 
-function displayName(name: string) {
-  return name.replace(/\b\w/g, (letter) => letter.toUpperCase());
+function factQuestion(title: string, fact: PanelFact) {
+  switch (fact.label) {
+    case 'Born': return 'When was ' + title + ' born?';
+    case 'Died': return 'When did ' + title + ' die?';
+    case 'Occupation': return 'What work is ' + title + ' known for?';
+    case 'Awards': return 'What awards has ' + title + ' received?';
+    case 'Educated at': return 'Where did ' + title + ' study?';
+    default: return 'What is listed under “' + fact.label + '”?';
+  }
 }
 
-export function PeopleAlsoAsk({ name, panel }: { name: string; panel?: Profile['panel'] }) {
-  const label = panel?.title ?? displayName(name);
-  const about = panel?.description ?? 'Search results for this name can include profiles, pages, and public summaries.';
+export function PeopleAlsoAsk({ panel, results }: { panel?: Panel; results: Result[] }) {
+  const lead = results[0];
+  const questions: { question: string; answer: string; source?: string; url?: string }[] = [];
+  if (panel) {
+    questions.push({ question: 'What is ' + panel.title + ' known for?', answer: panel.description, source: panel.source });
+    questions.push(...(panel.facts ?? []).slice(0, 2).map((fact) => ({
+      question: factQuestion(panel.title, fact),
+      answer: fact.value,
+      source: panel.source,
+    })));
+  }
+  if (lead && lead.snippet !== panel?.description) {
+    questions.push({ question: 'Where can I learn more?', answer: lead.snippet, source: lead.title, url: lead.url });
+  }
+  if (!questions.length) return null;
+
   return <section className="paa" aria-labelledby="people-also-ask">
     <h2 id="people-also-ask">People also ask</h2>
-    <details>
-      <summary>Who is {label}?</summary>
-      <p>{about}</p>
-    </details>
-    <details>
-      <summary>What is {label} known for?</summary>
-      <p>{panel?.subtitle ? panel.title + ' · ' + panel.subtitle : about}</p>
-    </details>
-    <details>
-      <summary>Where can I find more about {label}?</summary>
-      <p>Open a result, or create a Googule profile if you want this name to show a custom search page.</p>
-    </details>
+    {questions.map(({ question, answer, source, url }, index) => <details key={index}>
+      <summary>{question}<ChevronDown size={18} aria-hidden="true" /></summary>
+      <div className="paa-answer">
+        <p>{answer}</p>
+        {source && (url
+          ? <a href={url} target="_blank" rel="noopener noreferrer">{source}</a>
+          : <span>{source}</span>)}
+      </div>
+    </details>)}
   </section>;
 }
 
-export function RelatedSearches({ name, results }: { name: string; results: Result[] }) {
-  const related = [...new Set([
-    name + ' wikipedia',
-    name + ' biography',
-    ...results.map((result) => result.title),
-  ].filter((title) => title && title.toLowerCase() !== name.toLowerCase()))].slice(0, 8);
+export function RelatedSearches({ name, panel }: { name: string; panel?: Panel }) {
+  const subject = panel?.title ?? name;
+  const terms = panel?.facts?.map(({ label }) => label.toLowerCase()) ?? [];
+  const related = [...new Set([...terms, 'background', 'interviews', 'photos', 'recent news']
+    .map((term) => subject + ' ' + term)
+    .filter((query) => query.length <= MAX_NAME_LENGTH))].slice(0, 6);
   if (!related.length) return null;
+
   return <section className="related" aria-labelledby="related-searches">
     <h2 id="related-searches">Related searches</h2>
     <div className="related-list">
-      {related.map((title) => <a key={title} href={'/search?' + new URLSearchParams({ q: title })}>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14"/></svg>
-        <span>{title}</span>
+      {related.map((query) => <a key={query} href={searchPath(query)}>
+        <Search size={16} aria-hidden="true" />
+        <span>{query}</span>
+        <ArrowRight size={16} aria-hidden="true" />
       </a>)}
     </div>
   </section>;

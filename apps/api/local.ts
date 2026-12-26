@@ -1,19 +1,30 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import next from 'next';
+import { demoProfiles } from '../../packages/shared/demo-profiles';
 import { buildApi } from './api';
+import { createToken, tokenHash } from './auth';
 import { MemoryPhotos } from './photos';
 import { MemoryStore } from './store';
-import { ApiError } from './validation';
+import { ApiError, profileInput, writeName } from './validation';
 
 const port = Number(process.env.PORT ?? 3000);
 const host = 'localhost';
 const web = next({ dev: true, dir: fileURLToPath(new URL('../web', import.meta.url)), hostname: host, port });
 const photos = new MemoryPhotos();
+const store = new MemoryStore();
+for (const [name, profile] of Object.entries(demoProfiles)) {
+  await store.create(writeName(name), {
+    id: randomUUID(),
+    tokenHash: tokenHash(createToken()),
+    revision: 1,
+    profile: profileInput(profile),
+  });
+}
 const api = buildApi({
-  store: new MemoryStore(),
+  store,
   photos,
   localUploads: photos,
   origin: 'http://' + host + ':' + port,

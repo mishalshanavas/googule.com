@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import sharp from 'sharp';
 import { S3Client } from '@aws-sdk/client-s3';
 import { firstName, normalizeName, searchPath } from '../packages/shared/profile';
+import { demoProfiles } from '../packages/shared/demo-profiles';
 import { BLOCKLIST_VERSION, blockedName, blockedText } from '../packages/shared/moderation';
 import { buildApi } from '../apps/api/api';
 import { createToken, tokenHash, turnstile, verifyToken } from '../apps/api/auth';
@@ -30,9 +31,6 @@ function fixture() {
   }) as typeof fetch);
   const handle = buildApi({
     store, photos, localUploads: photos, origin, ipSecret: 'test-secret', verify: challenge,
-    webSearch: async (name) => ({
-      results: [{ title: name, url: 'https://example.com/' + encodeURIComponent(name), displayUrl: 'example.com/' + name, snippet: 'Live result for ' + name }],
-    }),
   });
   function request(path: string, method = 'GET', body?: object, ip = '192.0.2.1', headers: Record<string, string> = {}) {
     return handle(new Request(origin + path, {
@@ -53,6 +51,14 @@ test('names use the first decoded q and normalize whitespace and case', () => {
   assert.equal(firstName(new URLSearchParams('oq=second')), '');
   assert.equal(searchPath('  MISHAL / EXAMPLE '), '/search?q=mishal+%2F+example');
   assert.throws(() => nameInput('#id:dummy'), ApiError);
+});
+
+test('the Maple Quill demo can be published and found by name', async () => {
+  const { create, request } = fixture();
+  const profile = demoProfiles['Maple Quill'];
+  assert.equal((await create('Maple Quill', { profile })).status, 201);
+  const result = await request('/api/profile?q=MAPLE+QUILL');
+  assert.deepEqual(await result.json(), { status: 'published', hasPhoto: false, profile });
 });
 
 test('the versioned blocklist matches aliases and boundaries', () => {
@@ -92,12 +98,9 @@ test('creates are atomic, edit writes conflict on old revisions and public reads
   const publicRead = await request('/api/profile?q=A%20Sample&q=ignored&oq=discard');
   assert.match(publicRead.headers.get('cache-control')!, /s-maxage=60/);
   assert.deepEqual(await publicRead.json(), { status: 'published', hasPhoto: false, profile: example });
-  const live = await request('/api/web?q=A%20Sample&q=ignored');
-  assert.match(live.headers.get('cache-control')!, /s-maxage=60/);
-  assert.deepEqual(await live.json(), {
-    results: [{ title: 'a sample', url: 'https://example.com/a%20sample', displayUrl: 'example.com/a sample', snippet: 'Live result for a sample' }],
-  });
-  assert.equal((await request('/api/web?q=Taylor+Swift')).status, 404);
+  const retired = await request('/api/web?q=A%20Sample');
+  assert.equal(retired.status, 404);
+  assert.equal(retired.headers.get('cache-control'), 'no-store');
 });
 
 test('validation rejects blocked and oversized profiles and malformed fields', async () => {
@@ -145,7 +148,7 @@ test('three distinct reports hide names with or without a profile and their prev
     assert.match(before.headers.get('x-robots-tag')!, /noindex/);
     const beforeHtml = await before.text();
     assert.match(beforeHtml, name === 'a sample' ? /Details &lt; &amp; &quot;notes&quot;/ : /generated sample/);
-    if (name !== 'a sample') assert.match(beforeHtml, /Open web results or create a Googule profile/);
+    if (name !== 'a sample') assert.match(beforeHtml, /No results found\. Create a Googule profile/);
     const report = (ip: string, spoofed: string) => request('/api/report', 'POST', { name, challenge: 'report' }, ip, {
       'x-googule-viewer-ip': spoofed, 'x-forwarded-for': spoofed,
     });
