@@ -27,6 +27,7 @@ export interface Result {
   date?: string;
   category?: ResultCategory;
   url?: string;
+  favicon?: string;
 }
 
 export interface PanelFact {

@@ -567,6 +567,14 @@ img { max-width: 100%; }
 .result-title a:visited { color: #681da8; }
 .result-title:hover, .result-title a:hover { text-decoration: underline; }
 .result-snippet { color: var(--muted); font-size: 14px; line-height: 1.58; }
+.web-results .result-snippet, .web-results .result-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.web-results .display-url { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.web-results .result-card + .result-card { margin-top: 14px; }
 .result-card time, .subtle { color: var(--faint); }
 
 .knowledge {

@@ -1,4 +1,5 @@
 import { ArrowRight, ChevronDown, Globe, Search } from 'lucide-react';
+import { useState } from 'react';
 import { MAX_NAME_LENGTH, searchPath, type Panel, type PanelFact, type Profile, type Result } from '../../../packages/shared/profile';
 
 const demoSources = new Map([
@@ -9,17 +10,21 @@ const demoSources = new Map([
   ['matchbox-library.example', { name: 'Matchbox Library', favicon: '/source-favicons/matchbox-library.png' }],
 ]);
 
-function ResultSource({ displayUrl }: { displayUrl: string }) {
+function ResultSource({ displayUrl, favicon }: { displayUrl: string; favicon?: string }) {
+  const [failedIcon, setFailedIcon] = useState<string>();
   const parts = displayUrl.trim().replace(/^https?:\/\//i, '').split(/[/?#]/);
   const site = parts[0].toLowerCase().replace(/^www\./, '').replace(/:\d+$/, '').replace(/\.$/, '');
   const source = demoSources.get(site);
+  const icon = source?.favicon ?? favicon;
   const hue = Array.from(site).reduce((value, letter) => (value * 31 + (letter.codePointAt(0) ?? 0)) % 360, 0);
   const monogram = Array.from(site.split('.')[0].replace(/[^\p{L}\p{N}]/gu, '').toUpperCase()).slice(0, 2).join('');
 
   return <div className="result-source">
     <span className="source-mark" aria-hidden="true"
       style={source ? undefined : { backgroundColor: `hsl(${hue} 38% 93%)`, color: `hsl(${hue} 40% 27%)` }}>
-      {source ? <img src={source.favicon} alt="" width={28} height={28} /> : monogram || <Globe size={14} />}
+      {icon && failedIcon !== icon
+        ? <img src={icon} alt="" width={28} height={28} referrerPolicy="no-referrer" onError={() => setFailedIcon(icon)} />
+        : monogram || <Globe size={14} />}
     </span>
     <span className="source-text">
       <span className="source-name">{source?.name ?? parts[0]}</span>
@@ -31,7 +36,7 @@ function ResultSource({ displayUrl }: { displayUrl: string }) {
 export function ResultCards({ results, start = 0 }: { results: Result[]; start?: number }) {
   return <ol className="result-list" start={start + 1}>
     {results.map((result, index) => <li className="result-card" key={start + index}>
-      <ResultSource displayUrl={result.displayUrl} />
+      <ResultSource displayUrl={result.displayUrl} favicon={result.favicon} />
       <h3 className="result-title">{result.url
         ? <a href={result.url} target="_blank" rel="noopener noreferrer">{result.title}</a>
         : <span>{result.title}</span>}</h3>

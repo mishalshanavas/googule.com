@@ -93,7 +93,8 @@ test('Tavily uses keyless search by default, filters unsafe links and falls back
       assert.equal(body.search_depth, 'basic');
       assert.equal(body.auto_parameters, false);
       return Response.json({ results: [
-        { title: 'Tea', url: 'https://example.org/tea', content: 'A guide to tea.' },
+        { title: 'Tea', url: 'https://example.org/tea', content: 'A guide to tea.', favicon: 'https://example.org/icon.png' },
+        { title: 'https://example.org/other', url: 'https://example.org/other' },
         { title: 'Unsafe', url: 'javascript:alert(1)' },
       ] });
     }
@@ -101,13 +102,15 @@ test('Tavily uses keyless search by default, filters unsafe links and falls back
     return Response.json({ pages: [{ key: 'Tea', title: 'Tea' }] });
   };
   const result = await searchWeb('hai & tea', 'all', store, request);
-  assert.deepEqual(result.results.map(item => item.url), ['https://example.org/tea']);
+  assert.deepEqual(result.results.map(item => item.url), ['https://example.org/tea', 'https://en.wikipedia.org/wiki/Tea', 'https://en.wiktionary.org/wiki/Tea']);
+  assert.equal(result.results[0].favicon, 'https://example.org/icon.png');
   process.env.TAVILY_API_KEY = 'test-key';
   await searchWeb('hai & tea', 'all', store, request);
   assert.deepEqual(limits, [30, 1000]);
   store.rate = async () => false;
   const fallback = await searchWeb('hai & tea', 'all', store, request);
-  assert.deepEqual(providers, ['api.tavily.com', 'api.tavily.com', 'en.wikipedia.org', 'en.wiktionary.org']);
+  assert.equal(providers.filter(host => host === 'api.tavily.com').length, 2);
+  assert.equal(providers.filter(host => host === 'en.wikipedia.org').length, 3);
   assert.equal(fallback.results.length, 2);
 });
 

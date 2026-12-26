@@ -36,7 +36,8 @@ async function articles(host: string, query: string, limit: number, request: typ
     const url = 'https://' + host + '/wiki/' + encodeURIComponent(page.key);
     const excerpt = page.excerpt?.replace(/<\/?span[^>]*>/g, '').replace(/&quot;/g, '"')
       .replace(/&#039;/g, "'").replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ');
-    const snippet = page.description || excerpt || '';
+    const snippet = page.description && page.description !== 'Topics referred to by the same term'
+      ? page.description : excerpt || '';
     return { title: page.title, url, displayUrl: host + '/wiki/' + page.key, snippet: blockedText(snippet) ? '' : snippet };
   });
 }
@@ -81,27 +82,61 @@ async function tavilyResults(query: string, store: Store, request: typeof fetch)
   // Reserve a slot atomically across all Amplify instances before sending a request.
   if (!await store.rate('tavily:' + period, expires, key ? 1000 : 30)) return [];
   const url = new URL('https://api.tavily.com/search');
-  const data = await readJson<{ results: { title: string; url: string; content?: string }[] }>(
+  const data = await readJson<{ results: { title: string; url: string; content?: string; favicon?: string }[] }>(
     url, request, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...(key ? { Authorization: 'Bearer ' + key } : { 'X-Tavily-Access-Mode': 'keyless' }),
       },
-      body: JSON.stringify({ query, search_depth: 'basic', auto_parameters: false, max_results: 20 }),
+      body: JSON.stringify({
+        query, search_depth: 'basic', auto_parameters: false, max_results: 20,
+        safe_search: true, include_favicon: true,
+      }),
     },
   );
   return data.results.flatMap(item => {
     if (!item.title || !/^https?:\/\//i.test(item.url) || blockedText(item.title + ' ' + item.content)) return [];
     const destination = URL.parse(item.url);
-    if (!destination || destination.username || destination.password) return [];
+    if (!destination || destination.username || destination.password || /^https?:\/\//i.test(item.title)) return [];
+    const icon = item.favicon && URL.parse(item.favicon);
+    const favicon = icon && icon.protocol === 'https:' && icon.host === destination.host && !icon.username && !icon.password
+      ? icon.href : undefined;
     return [{
-      title: item.title,
-      snippet: item.content?.slice(0, 360) ?? '',
+      title: item.title.trim(),
+      snippet: item.content?.replace(/\s+/g, ' ').trim() ?? '',
+      favicon,
       url: destination.href,
       displayUrl: destination.host + destination.pathname,
     }];
   });
+}
+
+function rankResults(query: string, web: Result[], references: Result[]) {
+  const exact = references.filter(item => item.title.toLowerCase() === query);
+  const ranked: Result[] = [];
+  const deferred: Result[] = [];
+  const seen = new Set<string>();
+  const domains = new Set<string>();
+  const meanings = /\b(?:meaning|definition|what does .+ mean)\b/i;
+  const titles = new Set<string>();
+  let definitions = 0;
+  for (const item of [...exact, ...web, ...references]) {
+    if (!item.url || seen.has(item.url)) continue;
+    seen.add(item.url);
+    const host = new URL(item.url).hostname.replace(/^www\./, '');
+    const title = item.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const definition = meanings.test(item.title);
+    if (domains.has(host) || titles.has(title) || (definition && definitions >= 2)) {
+      deferred.push(item);
+      continue;
+    }
+    titles.add(title);
+    domains.add(host);
+    if (definition) definitions++;
+    ranked.push(item);
+  }
+  return [...ranked, ...deferred].slice(0, 20);
 }
 
 export async function searchWeb(query: string, view: WebView, store: Store, request = fetch): Promise<WebResults> {
@@ -110,15 +145,14 @@ export async function searchWeb(query: string, view: WebView, store: Store, requ
     if (view === 'images') response.images = await images(query, request);
     else if (view === 'books') response.results = await books(query, request);
     else {
-      response.results = await tavilyResults(query, store, request).catch(() => []);
-      if (response.results.length) return response;
-      const sources = await Promise.allSettled([
+      const [web, ...sources] = await Promise.allSettled([
+        tavilyResults(query, store, request),
         articles('en.wikipedia.org', query, 20, request),
         articles('en.wiktionary.org', query, 3, request),
       ]);
-      for (const source of sources) {
-        if (source.status === 'fulfilled') response.results.push(...source.value);
-      }
+      const references = sources.flatMap(source => source.status === 'fulfilled' ? source.value : []);
+      const links = web.status === 'fulfilled' ? web.value : [];
+      response.results = links.length ? rankResults(query, links, references) : references;
       if (!response.results.length && sources.some(source => source.status === 'rejected')) {
         throw new Error('Incomplete search');
       }

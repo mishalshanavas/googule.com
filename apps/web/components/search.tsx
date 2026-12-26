@@ -114,7 +114,7 @@ export function Search({ demoPhoto }: {
       {(profile || web) && <>
         <h1 ref={heading} tabIndex={-1} className="sr-only">{viewLabels[activeView]} results for {name}</h1>
         <div className="results-grid">
-          <div className="results-column">
+          <div className={web ? 'results-column web-results' : 'results-column'}>
             {activeView === 'images' ? <ImageGrid images={web?.images ?? (photo ? [{ title: profile?.panel?.title ?? name, url: photo, thumb: photo }] : [])} /> : <>
               {results.length > 0 ? <ResultCards results={results.slice(start, start + PAGE_SIZE)} start={start} /> :
                 <p className="result-stats">No results in {viewLabels[activeView]} for “{name}”.</p>}
