@@ -146,7 +146,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         if (path === '/api/preview') return preview(origin, name, lookup);
         if (path === '/api/search' && lookup.status === 'missing') {
           const view = url.searchParams.get('view');
-          return json(await webSearch(name, view === 'images' || view === 'books' ? view : 'all'));
+          return json(await webSearch(name, view === 'images' || view === 'books' ? view : 'all', store));
         }
         // A new profile must be visible immediately after a search returned no results.
         if (path === '/api/profile' || path === '/api/search') return json(lookup, 200, {

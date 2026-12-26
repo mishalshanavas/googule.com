@@ -1,6 +1,7 @@
 import { blockedText } from '../../packages/shared/moderation';
 import type { Result, SearchResponse, WebView } from '../../packages/shared/profile';
 import { ApiError } from './validation';
+import type { Store } from './store';
 
 type WebResults = Extract<SearchResponse, { status: 'web' }>;
 interface Page {
@@ -11,9 +12,11 @@ interface Page {
   thumbnail?: { url: string; mimetype: string };
 }
 
-async function readJson<T>(url: URL, request: typeof fetch): Promise<T> {
+async function readJson<T>(url: URL, request: typeof fetch, options: RequestInit = {}): Promise<T> {
   const response = await request(url, {
-    headers: { 'User-Agent': 'Googule/1.0 (https://googule.com/)', Accept: 'application/json' },
+    ...options,
+    headers: { 'User-Agent': 'Googule/1.0 (https://googule.com/)', Accept: 'application/json', ...options.headers },
+    redirect: 'error',
     signal: AbortSignal.timeout(5500),
   });
   if (!response.ok) throw new Error('Search provider unavailable');
@@ -68,12 +71,44 @@ async function images(query: string, request: typeof fetch) {
   });
 }
 
-export async function searchWeb(query: string, view: WebView, request = fetch): Promise<WebResults> {
+async function tavilyResults(query: string, store: Store, key: string, request: typeof fetch): Promise<Result[]> {
+  const now = new Date();
+  const month = now.toISOString().slice(0, 7);
+  const expires = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1) / 1000;
+  // Reserve a slot atomically across all Amplify instances before sending a request.
+  if (!await store.rate('tavily:' + month, expires, 1000)) return [];
+  const url = new URL('https://api.tavily.com/search');
+  const data = await readJson<{ results: { title: string; url: string; content?: string }[] }>(
+    url, request, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, search_depth: 'basic', auto_parameters: false, max_results: 20 }),
+    },
+  );
+  return data.results.flatMap(item => {
+    if (!item.title || !/^https?:\/\//i.test(item.url) || blockedText(item.title + ' ' + item.content)) return [];
+    const destination = URL.parse(item.url);
+    if (!destination || destination.username || destination.password) return [];
+    return [{
+      title: item.title,
+      snippet: item.content?.slice(0, 360) ?? '',
+      url: destination.href,
+      displayUrl: destination.host + destination.pathname,
+    }];
+  });
+}
+
+export async function searchWeb(query: string, view: WebView, store: Store, request = fetch): Promise<WebResults> {
   const response: WebResults = { status: 'web', view, results: [], images: [] };
   try {
     if (view === 'images') response.images = await images(query, request);
     else if (view === 'books') response.results = await books(query, request);
     else {
+      const key = process.env.TAVILY_API_KEY;
+      if (key) {
+        response.results = await tavilyResults(query, store, key, request).catch(() => []);
+        if (response.results.length) return response;
+      }
       const sources = await Promise.allSettled([
         articles('en.wikipedia.org', query, 20, request),
         articles('en.wiktionary.org', query, 3, request),

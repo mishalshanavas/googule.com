@@ -10,6 +10,7 @@ import { createToken, tokenHash, turnstile, verifyToken } from '../apps/api/auth
 import { MemoryPhotos } from '../apps/api/photos';
 import { S3Photos } from '../apps/api/s3';
 import { MemoryStore } from '../apps/api/store';
+import { searchWeb } from '../apps/api/web-search';
 import { ApiError, nameInput } from '../apps/api/validation';
 
 const origin = 'https://googule.com';
@@ -66,6 +67,42 @@ test('only a confirmed profile miss reaches the web search provider', async () =
   assert.equal((await web.json()).view, 'books');
   assert.equal(web.headers.get('cache-control'), 'no-store');
   assert.deepEqual(calls, ['hai']);
+});
+
+test('Tavily is server-only, filters unsafe links and falls back at the monthly limit', async (t) => {
+  const original = process.env.TAVILY_API_KEY;
+  process.env.TAVILY_API_KEY = 'test-key';
+  t.after(() => {
+    if (original === undefined) delete process.env.TAVILY_API_KEY;
+    else process.env.TAVILY_API_KEY = original;
+  });
+  const store = new MemoryStore();
+  const providers: string[] = [];
+  const request: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    providers.push(url.hostname);
+    const token = new Headers(init?.headers).get('Authorization');
+    if (url.hostname === 'api.tavily.com') {
+      assert.equal(token, 'Bearer test-key');
+      assert.equal(init?.method, 'POST');
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.query, 'hai & tea');
+      assert.equal(body.search_depth, 'basic');
+      assert.equal(body.auto_parameters, false);
+      return Response.json({ results: [
+        { title: 'Tea', url: 'https://example.org/tea', content: 'A guide to tea.' },
+        { title: 'Unsafe', url: 'javascript:alert(1)' },
+      ] });
+    }
+    assert.equal(token, null);
+    return Response.json({ pages: [{ key: 'Tea', title: 'Tea' }] });
+  };
+  const result = await searchWeb('hai & tea', 'all', store, request);
+  assert.deepEqual(result.results.map(item => item.url), ['https://example.org/tea']);
+  store.rate = async () => false;
+  const fallback = await searchWeb('hai & tea', 'all', store, request);
+  assert.deepEqual(providers, ['api.tavily.com', 'en.wikipedia.org', 'en.wiktionary.org']);
+  assert.equal(fallback.results.length, 2);
 });
 
 test('the Maple Quill demo can be published and found by name', async () => {
