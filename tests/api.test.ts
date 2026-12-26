@@ -82,6 +82,9 @@ test('edit tokens must match the digest and format', () => {
 
 test('creates are atomic, edit writes conflict on old revisions and public reads never disclose credentials', async () => {
   const { request, create } = fixture();
+  const before = await request('/api/profile?q=A%20Sample');
+  assert.deepEqual(await before.json(), { status: 'missing' });
+  assert.equal(before.headers.get('cache-control'), 'no-store');
   const results = await Promise.all([create(), create(' A  SAMPLE ')]);
   assert.deepEqual(results.map(({ status }) => status).sort(), [201, 409]);
   const created = await results.find(({ status }) => status === 201)!.json();

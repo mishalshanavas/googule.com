@@ -15,6 +15,7 @@ type Widget = {
     size: 'flexible';
   }) => string;
   remove: (id: string) => void;
+  reset: (id: string) => void;
 };
 
 declare global {
@@ -27,6 +28,7 @@ export function Challenge({ action, onToken }: { action: Action; onToken: (token
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const container = useRef<HTMLDivElement>(null);
+  const widgetId = useRef<string | null>(null);
 
   useEffect(() => {
     if (local) {
@@ -37,18 +39,38 @@ export function Challenge({ action, onToken }: { action: Action; onToken: (token
     if (!key || !widget || !container.current || !loaded) return;
     const clear = () => onToken('');
     const id = widget.render(container.current, {
-      sitekey: key, action, callback: onToken,
-      'expired-callback': clear, 'timeout-callback': clear,
+      sitekey: key, action,
+      callback: (token) => { setFailed(false); onToken(token); },
+      'expired-callback': clear,
+      'timeout-callback': () => { clear(); setFailed(true); },
       'error-callback': () => { clear(); setFailed(true); }, size: 'flexible',
     });
-    return () => { widget.remove(id); onToken(''); };
+    widgetId.current = id;
+    return () => {
+      widgetId.current = null;
+      widget.remove(id);
+      onToken('');
+    };
   }, [action, key, loaded, local, onToken]);
+
+  function retry() {
+    if (!window.turnstile || widgetId.current === null) {
+      window.location.reload();
+      return;
+    }
+    setFailed(false);
+    onToken('');
+    window.turnstile.reset(widgetId.current);
+  }
 
   if (local) return null;
   if (!key) return <p role="alert">Verification is unavailable.</p>;
   return <>
     <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" onReady={() => setLoaded(true)} onError={() => setFailed(true)} />
     <div ref={container} className="challenge" />
-    {failed && <p role="alert">Verification could not load. Reload and try again.</p>}
+    {failed && <div role="alert">
+      <p>Verification couldn’t finish.</p>
+      <button type="button" className="secondary" onClick={retry}>Retry verification</button>
+    </div>}
   </>;
 }

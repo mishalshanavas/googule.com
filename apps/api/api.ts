@@ -142,7 +142,10 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         const row = blockedName(name) ? undefined : await store.lookup(name);
         const lookup = publicView(name, row);
         if (path === '/api/preview') return preview(origin, name, lookup);
-        if (path === '/api/profile') return json(lookup, 200, { 'cache-control': PUBLIC_CACHE });
+        // A new profile must be visible immediately after a search returned no results.
+        if (path === '/api/profile') return json(lookup, 200, {
+          'cache-control': lookup.status === 'missing' ? NO_CACHE : PUBLIC_CACHE,
+        });
         if (lookup.status !== 'published' || !lookup.hasPhoto || !row?.entry?.photo) throw new ApiError(404, 'There is no published photo for this name.');
         const photo = await photos.fetch(row.entry.photo.key);
         if (!photo) throw new ApiError(404, 'There is no published photo for this name.');
