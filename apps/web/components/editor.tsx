@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { firstName, ID_PATTERN, MAX_NAME_LENGTH, MAX_RESULTS, searchPath, type EditProfile, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
+import { firstName, ID_PATTERN, MAX_NAME_LENGTH, MAX_RESULTS, RESULT_CATEGORIES, searchPath, type EditProfile, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
 import { copyText, responseData, write } from './api';
 import { Challenge } from './challenge';
 import { KnowledgePanel, ResultCards } from './results';
@@ -275,6 +275,14 @@ export function Editor({ editing = false }: { editing?: boolean }) {
                     <div className="grid gap-2">
                       <Label htmlFor={'date-' + index}>Date (optional)</Label>
                       <Input id={'date-' + index} type="date" value={result.date ?? ''} onChange={(event) => setResult(index, 'date', event.target.value)} />
+                    </div>
+                    <div className="grid gap-2">
+                      <Label htmlFor={'category-' + index}>Search category</Label>
+                      <select className="result-category-control" id={'category-' + index} value={result.category ?? ''}
+                        onChange={(event) => setResult(index, 'category', event.target.value)}>
+                        <option value="">General result</option>
+                        {Object.entries(RESULT_CATEGORIES).map(([category, label]) => <option key={category} value={category}>{label}</option>)}
+                      </select>
                     </div>
                   </div>)}
                   <Button type="button" variant="outline" disabled={profile.results.length >= MAX_RESULTS}

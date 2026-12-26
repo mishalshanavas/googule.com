@@ -5,11 +5,27 @@ export const MAX_UPLOAD_BYTES = 200_000;
 export const MAX_NAME_LENGTH = 80;
 export const ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
+export const RESULT_CATEGORIES = {
+  shopping: 'Shopping',
+  videos: 'Videos',
+  maps: 'Maps',
+  'short-videos': 'Short videos',
+  news: 'News',
+  books: 'Books',
+} as const;
+
+export type ResultCategory = keyof typeof RESULT_CATEGORIES;
+
+export function isResultCategory(value: unknown): value is ResultCategory {
+  return typeof value === 'string' && Object.hasOwn(RESULT_CATEGORIES, value);
+}
+
 export interface Result {
   title: string;
   displayUrl: string;
   snippet: string;
   date?: string;
+  category?: ResultCategory;
   url?: string;
 }
 
@@ -53,4 +69,24 @@ export function firstName(params: URLSearchParams) {
 
 export function searchPath(name: string) {
   return '/search?' + new URLSearchParams({ q: normalizeName(name) });
+}
+
+// Fixed decoration shared by every submission. The app does not read these values.
+const SEARCH_URL_DECORATION = 'Rm4Lk2PxW9nV7eB5rQz8uYf3N0cJd6tHa4sXw1oGq9mCk2iLe7pD5yVb8Tj0xR' +
+  's6Nf3ZuA9hQ2vE8mL0wK7bC4dX1pY5rJ9nTf6oGq3Ve8iH2uP7kWa0zD4sM1Bc' +
+  'n5Qe0yJr8uL2xVh6Kf9aC3sTw7oPm1Dz4iB8gNe2Rk6qY0cH5vXj9Wl3pU7dFs' +
+  'a1Lx8tB4Vq0oN6sJ3hYw5eR9uG2cZ7kDm6fP1vX4iU8nQ0rA3jC9bT2yW5zHe' +
+  'p7M4dK2xQh9tA0iC6yR8vJ1nB5uZ3sF7eL0qW4gP9oD2cV6fN8kH1rX5aT3z';
+
+export function searchSubmissionPath(query: string) {
+  return '/search?' + new URLSearchParams({
+    q: normalizeName(query),
+    ctx: 'vN7wQ2aL8mJ4cR0x',
+    oq: query.trim(),
+    render: SEARCH_URL_DECORATION,
+    view: 'all',
+    sort: 'default',
+    layout: 'results',
+    filters: 'none',
+  });
 }

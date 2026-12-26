@@ -1,4 +1,4 @@
-import { ID_PATTERN, MAX_NAME_LENGTH, MAX_PROFILE_BYTES, MAX_RESULTS, normalizeName, type Profile } from '../../packages/shared/profile';
+import { ID_PATTERN, MAX_NAME_LENGTH, MAX_PROFILE_BYTES, MAX_RESULTS, isResultCategory, normalizeName, type Profile } from '../../packages/shared/profile';
 import { blockedName, blockedText } from '../../packages/shared/moderation';
 
 export class ApiError extends Error {
@@ -72,11 +72,14 @@ export function profileInput(value: unknown): Profile {
   const results = input.results.map((value, index) => {
     const label = 'Result ' + (index + 1);
     const result = record(value, label);
+    const category = result.category;
+    if (category !== undefined && category !== '' && !isResultCategory(category)) invalid(label + ' category is invalid.');
     return {
       title: field(result.title, label + ' title', 100),
       displayUrl: displayUrl(result.displayUrl, label + ' display URL'),
       snippet: field(result.snippet, label + ' snippet', 320),
       ...(result.date !== undefined && result.date !== '' ? { date: dateInput(result.date, label + ' date') } : {}),
+      ...(category ? { category } : {}),
     };
   });
   const profile: Profile = { results };

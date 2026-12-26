@@ -1,28 +1,28 @@
 import { ArrowRight, ChevronDown, Globe, Search } from 'lucide-react';
 import { MAX_NAME_LENGTH, searchPath, type Panel, type PanelFact, type Profile, type Result } from '../../../packages/shared/profile';
 
-const sourcePhotos = new Map([
-  ['cloud-atlas.example', '/source-photos/cloud-atlas.webp'],
-  ['field-notes.example', '/source-photos/field-notes.webp'],
-  ['teacup-greenhouse.example', '/source-photos/teacup-greenhouse.webp'],
-  ['second-wind.example', '/source-photos/second-wind.webp'],
-  ['matchbox-library.example', '/source-photos/matchbox-library.webp'],
+const demoSources = new Map([
+  ['cloud-atlas.example', { name: 'Cloud Atlas', favicon: '/source-favicons/cloud-atlas.png' }],
+  ['field-notes.example', { name: 'Field Notes', favicon: '/source-favicons/field-notes.png' }],
+  ['teacup-greenhouse.example', { name: 'Teacup Greenhouse', favicon: '/source-favicons/teacup-greenhouse.png' }],
+  ['second-wind.example', { name: 'Second Wind Repair Club', favicon: '/source-favicons/second-wind.png' }],
+  ['matchbox-library.example', { name: 'Matchbox Library', favicon: '/source-favicons/matchbox-library.png' }],
 ]);
 
 function ResultSource({ displayUrl }: { displayUrl: string }) {
   const parts = displayUrl.trim().replace(/^https?:\/\//i, '').split(/[/?#]/);
   const site = parts[0].toLowerCase().replace(/^www\./, '').replace(/:\d+$/, '').replace(/\.$/, '');
-  const photo = sourcePhotos.get(site);
+  const source = demoSources.get(site);
   const hue = Array.from(site).reduce((value, letter) => (value * 31 + (letter.codePointAt(0) ?? 0)) % 360, 0);
   const monogram = Array.from(site.split('.')[0].replace(/[^\p{L}\p{N}]/gu, '').toUpperCase()).slice(0, 2).join('');
 
   return <div className="result-source">
     <span className="source-mark" aria-hidden="true"
-      style={{ backgroundColor: `hsl(${hue} 72% 91%)`, color: `hsl(${hue} 65% 26%)` }}>
-      {photo ? <img src={photo} alt="" width={32} height={32} /> : monogram || <Globe size={16} />}
+      style={source ? undefined : { backgroundColor: `hsl(${hue} 38% 93%)`, color: `hsl(${hue} 40% 27%)` }}>
+      {source ? <img src={source.favicon} alt="" width={28} height={28} /> : monogram || <Globe size={14} />}
     </span>
     <span className="source-text">
-      <span className="source-name">{parts[0]}</span>
+      <span className="source-name">{source?.name ?? parts[0]}</span>
       <span className="display-url">{parts.filter(Boolean).join(' › ')}</span>
     </span>
   </div>;
@@ -50,13 +50,17 @@ export function ImageGrid({ images }: { images: { title: string; url: string; th
   </div>;
 }
 
-export function KnowledgePanel({ panel, photo, photoLabel }: { panel?: Profile['panel']; photo?: string; photoLabel?: string }) {
+export function KnowledgePanel({ panel, photo, photoLabel, inSearch = false }: {
+  panel?: Profile['panel']; photo?: string; photoLabel?: string; inSearch?: boolean;
+}) {
   if (!panel && !photo) return null;
-  return <aside className="knowledge" aria-label="Knowledge panel">
-    {photo && <img src={photo} alt={photoLabel ?? 'Profile photo'} />}
+  const picture = photo && <img src={photo} alt={photoLabel ?? 'Profile photo'} />;
+  return <aside className={inSearch ? 'knowledge knowledge-search' : 'knowledge'} aria-label="Knowledge panel">
+    {(!inSearch || !panel) && picture}
     {panel && <div className="knowledge-copy">
       <h2>{panel.title}</h2>
       {panel.subtitle && <p className="subtle">{panel.subtitle}</p>}
+      {inSearch && picture}
       <p>{panel.description}</p>
       {panel.source && <p className="knowledge-source">{panel.source}</p>}
       {!!panel.facts?.length && <dl className="knowledge-facts">

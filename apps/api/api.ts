@@ -171,7 +171,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
           await cleanup(photo?.key);
           throw new ApiError(409, 'This name already has a profile or is unavailable. Use the original edit link or choose another name.');
         }
-        return json({ id, editLink: origin + '/edit/' + id + '?token=' + token }, 201);
+        return json({ id, editLink: origin + '/edit/' + id + '#token=' + token }, 201);
       }
 
       if (req.method === 'PUT' && edit?.[1] === 'profile') {

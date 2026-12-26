@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 const readEditLink = `(() => {
   const match = /^\\/edit\\/([0-9a-f-]{36})\\/?$/.exec(location.pathname);
   if (!match) return;
-  const params = new URLSearchParams(location.search);
+  const params = new URLSearchParams(location.hash.slice(1) || location.search);
   if (!params.has('token')) return;
   const token = params.get('token');
   window.googuleEditToken = token;

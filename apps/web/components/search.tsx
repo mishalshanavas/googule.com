@@ -1,26 +1,23 @@
 'use client';
 
+import { Flag, Search as SearchIcon, Share2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { firstName, PAGE_SIZE, searchPath, type Lookup } from '../../../packages/shared/profile';
-import { Brand, Rail, SearchBox } from './brand';
+import { Brand, SearchBox } from './brand';
 import { Challenge } from './challenge';
 import { copyText, responseData, write } from './api';
+import { ProfileAsk } from './profile-ask';
 import { Extras, ImageGrid, KnowledgePanel, PeopleAlsoAsk, RelatedSearches, ResultCards } from './results';
+import { SearchNavigation, searchView, searchViewPath, selectResults, viewLabels } from './search-navigation';
 
-function imagePath(name: string) {
-  return searchPath(name) + '&tbm=isch';
-}
+const searchInputId = 'results-search-input';
 
-export function Search({ initialQuery = '', initialTab = '', demoPhoto }: {
-  initialQuery?: string;
-  initialTab?: string;
+export function Search({ demoPhoto }: {
   demoPhoto?: { name: string; src: string; alt: string };
 }) {
-  const initialParams = new URLSearchParams();
-  if (initialQuery) initialParams.set('q', initialQuery);
-  if (initialTab) initialParams.set('tbm', initialTab);
-  const [name, setName] = useState(firstName(initialParams));
-  const [imagesOnly, setImagesOnly] = useState(initialParams.get('tbm') === 'isch');
+  const [name, setName] = useState('');
+  const [view, setView] = useState<ReturnType<typeof searchView>>('all');
+  const [newest, setNewest] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [lookup, setLookup] = useState<Lookup>();
   const [error, setError] = useState('');
@@ -29,6 +26,8 @@ export function Search({ initialQuery = '', initialTab = '', demoPhoto }: {
   const [challenge, setChallenge] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [message, setMessage] = useState('');
+  const [shareStatus, setShareStatus] = useState('');
+  const [askOpen, setAskOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -36,7 +35,8 @@ export function Search({ initialQuery = '', initialTab = '', demoPhoto }: {
     const params = new URLSearchParams(location.search);
     const q = firstName(params);
     setName(q);
-    setImagesOnly(params.get('tbm') === 'isch');
+    setView(searchView(params));
+    setNewest(params.get('sort') === 'newest');
     setLoaded(true);
     if (!q) return;
     document.title = q + ' · Googule';
@@ -64,7 +64,8 @@ export function Search({ initialQuery = '', initialTab = '', demoPhoto }: {
 
   const missing = lookup?.status === 'missing';
   const profile = lookup?.status === 'published' ? lookup.profile : undefined;
-  const total = profile ? Math.ceil(profile.results.length / PAGE_SIZE) : 0;
+  const results = profile ? selectResults(profile.results, view, newest) : [];
+  const total = Math.ceil(results.length / PAGE_SIZE);
   const start = (page - 1) * PAGE_SIZE;
   const query = searchPath(name).slice('/search'.length);
   const approvedPhoto = lookup?.status === 'published' && lookup.hasPhoto ? '/api/photo' + query : undefined;
@@ -77,39 +78,48 @@ export function Search({ initialQuery = '', initialTab = '', demoPhoto }: {
     window.scrollTo(0, 0);
   }
 
+  async function copySearchLink() {
+    const status = await copyText(new URL(searchViewPath(name, view, newest), location.origin).href);
+    setShareStatus(status === 'Link copied.' ? status : 'Copy the link from the address bar.');
+  }
+
   return <>
-    <Rail />
+    <aside className="search-rail" aria-label="Search shortcuts">
+      <Brand size="compact" />
+      <button className="rail-btn" type="button" aria-label="Focus search" title="Focus search"
+        onClick={() => document.getElementById(searchInputId)?.focus()}>
+        <SearchIcon size={19} aria-hidden="true" />
+      </button>
+      {(profile || missing) && <a className="rail-btn search-rail-report" href="#report-name"
+        aria-label="Report this name" title="Report this name"><Flag size={18} aria-hidden="true" /></a>}
+    </aside>
     <header className="search-header">
-      <Brand />
-      <SearchBox initial={name} key={name} />
-      <div className="search-header-actions">
-        <a className="signin" href={name ? '/create' + query : '/create'}>Create a profile</a>
-      </div>
+      <Brand size="compact" />
+      <SearchBox initial={name} key={name} inputId={searchInputId} askOpen={askOpen} onAsk={() => setAskOpen((open) => !open)} />
+      {name && <div className="search-share">
+        <button type="button" onClick={copySearchLink} aria-label="Copy search link" title="Copy search link">
+          <Share2 size={18} aria-hidden="true" />
+        </button>
+        <span className="search-share-status" role="status">{shareStatus}</span>
+      </div>}
+      {name && <SearchNavigation name={name} view={view} newest={newest} />}
     </header>
-    {profile && (photo || imagesOnly) && <nav className="search-tabs" aria-label="Profile views">
-      <a className={'search-tab' + (!imagesOnly ? ' current' : '')} href={searchPath(name)} aria-current={!imagesOnly ? 'page' : undefined}>Results</a>
-      <a className={'search-tab' + (imagesOnly ? ' current' : '')} href={imagePath(name)} aria-current={imagesOnly ? 'page' : undefined}>Profile photo</a>
-    </nav>}
     <main className="search-main">
+      {askOpen && <ProfileAsk profile={profile} name={name} />}
       {(!loaded || (name && !lookup && !error)) && <p className="result-stats" role="status">Loading results…</p>}
       {loaded && !name && <p className="result-stats">Enter a name to search for a profile.</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {lookup?.status === 'unavailable' && <h1 className="empty-title">This name is unavailable.</h1>}
       {missing && <section className="no-results" aria-labelledby="no-results-heading">
         <h1 id="no-results-heading">No results found for “{name}”</h1>
-        <div className="actions">
-          <a className="primary" href={'/create' + query}>Create a profile</a>
-        </div>
       </section>}
       {profile && <>
-        <div className="result-heading">
-          <h1 ref={heading} tabIndex={-1} className="sr-only">Search results for {name}</h1>
-          {!imagesOnly && <p className="result-stats" role="status">{profile.results.length} parody result{profile.results.length === 1 ? '' : 's'}</p>}
-        </div>
+        <h1 ref={heading} tabIndex={-1} className="sr-only">{viewLabels[view]} results for {name}</h1>
         <div className="results-grid">
           <div className="results-column">
-            {imagesOnly ? <ImageGrid images={photo ? [{ title: profile.panel?.title ?? name, url: photo, thumb: photo }] : []} /> : <>
-              <ResultCards results={profile.results.slice(start, start + PAGE_SIZE)} start={start} />
+            {view === 'images' ? <ImageGrid images={photo ? [{ title: profile.panel?.title ?? name, url: photo, thumb: photo }] : []} /> : <>
+              {results.length > 0 ? <ResultCards results={results.slice(start, start + PAGE_SIZE)} start={start} /> :
+                <p className="result-stats">No results in {viewLabels[view]} for “{name}”.</p>}
               {total > 1 && <nav className="pagination pagination-pages" aria-label="Results pages">
                 {page > 1 && <button onClick={() => goToPage(page - 1)}>Previous</button>}
                 {Array.from({ length: total }, (_, index) => index + 1).map((number) =>
@@ -117,15 +127,18 @@ export function Search({ initialQuery = '', initialTab = '', demoPhoto }: {
                     onClick={() => goToPage(number)}>{number}</button>)}
                 {page < total && <button onClick={() => goToPage(page + 1)}>Next</button>}
               </nav>}
-              <PeopleAlsoAsk panel={profile.panel} results={profile.results} />
-              <Extras />
-              <RelatedSearches name={name} panel={profile.panel} />
+              {view === 'all' && <>
+                <PeopleAlsoAsk panel={profile.panel} results={profile.results} />
+                <Extras />
+                <RelatedSearches name={name} panel={profile.panel} />
+              </>}
             </>}
           </div>
-          {!imagesOnly && <KnowledgePanel panel={profile.panel} photo={photo} photoLabel={approvedPhoto ? undefined : placeholder?.alt} />}
+          {view === 'all' && <KnowledgePanel panel={profile.panel} photo={photo}
+            photoLabel={approvedPhoto ? undefined : placeholder?.alt} inSearch />}
         </div>
       </>}
-      {(profile || missing) && <div className="report">
+      {(profile || missing) && <div id="report-name" className="report" tabIndex={-1}>
         {!reporting && <button className="text-button" onClick={() => { setMessage(''); setReporting(true); }}>Report this name</button>}
         {reporting && <>
           <p>Report results that contain abuse or inappropriate content.</p>

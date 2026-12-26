@@ -10,7 +10,7 @@ export function SiteFooter() {
     <div className="footer-country">Googule parody search</div>
     <div className="footer-links">
       <div className="footer-left">
-        <a href="/create">Create a profile</a>
+        {path !== '/search' && path !== '/search/' && <a href="/create">Create a profile</a>}
         <a href="/">Search</a>
         <a href="/search">Profiles</a>
       </div>

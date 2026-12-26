@@ -85,7 +85,7 @@ test('creates are atomic, edit writes conflict on old revisions and public reads
   const results = await Promise.all([create(), create(' A  SAMPLE ')]);
   assert.deepEqual(results.map(({ status }) => status).sort(), [201, 409]);
   const created = await results.find(({ status }) => status === 201)!.json();
-  const token = new URL(created.editLink).searchParams.get('token')!;
+  const token = new URLSearchParams(new URL(created.editLink).hash.slice(1)).get('token')!;
   const editUrl = '/api/edit/' + created.id;
   const auth = { 'x-googule-edit-token': token };
   assert.equal((await request(editUrl + '?token=' + token)).status, 403);
@@ -108,7 +108,7 @@ test('validation rejects blocked and oversized profiles and malformed fields', a
   assert.deepEqual(await (await request('/api/profile?q=Taylor+Swift')).json(), { status: 'unavailable' });
   assert.equal((await create('Taylor Swift')).status, 422);
   const result = example.results[0];
-  for (const changes of [{ date: '2025-02-29' }, { displayUrl: 'javascript:alert(1)' }, { title: '' }]) {
+  for (const changes of [{ date: '2025-02-29' }, { displayUrl: 'javascript:alert(1)' }, { title: '' }, { category: 'unknown' }]) {
     assert.equal((await create('different', { profile: { results: [{ ...result, ...changes }] } })).status, 400);
   }
   assert.equal((await create('different', { profile: { results: Array(31).fill(result) } })).status, 400);

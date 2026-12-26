@@ -1,0 +1,15 @@
+{
+  "name": "googule-com",
+  "deploy": {
+    "install": "npm ci",
+    "build": "npm run build:amplify",
+    "output_directory": ".amplify"
+  },
+  "servers": {
+    "default": {
+      "entrypoint": "dist/server.js",
+      "routes": ["/api", "/search", "/edit", "/create"],
+      "static_directory": "apps/web/out"
+    }
+  }
+}

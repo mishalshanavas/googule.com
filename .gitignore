@@ -2,6 +2,7 @@ node_modules/
 .next/
 out/
 dist/
+/.amplify/
 cdk.out*/
 cdk.context.json
 *.tsbuildinfo
