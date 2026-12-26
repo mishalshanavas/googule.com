@@ -13,10 +13,17 @@ export interface Result {
   url?: string;
 }
 
+export interface PanelFact {
+  label: string;
+  value: string;
+}
+
 export interface Panel {
   title: string;
   subtitle?: string;
   description: string;
+  source?: string;
+  facts?: PanelFact[];
 }
 
 export interface Profile {

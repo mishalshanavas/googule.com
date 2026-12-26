@@ -1,9 +1,16 @@
-import type { Panel, Result } from '../../packages/shared/profile';
+import type { Panel, PanelFact, Result } from '../../packages/shared/profile';
+
+export interface WebImage {
+  title: string;
+  url: string;
+  thumb: string;
+}
 
 export interface WebLookup {
   results: Result[];
   panel?: Panel;
   photo?: string;
+  images?: WebImage[];
 }
 
 export type WebSearch = (name: string) => Promise<WebLookup>;
@@ -76,17 +83,80 @@ function addResult(results: Result[], seen: Set<string>, item: Result) {
   results.push(item);
 }
 
+function wikiDate(value: string) {
+  const match = /^\+?(-?\d{1,6})-(\d{2})-(\d{2})/.exec(value);
+  if (!match || match[1].startsWith('-')) return;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  if (Number.isNaN(date.getTime())) return;
+  return date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+}
+
+async function wikiFacts(qid: string): Promise<PanelFact[]> {
+  const entity = await readJson('https://www.wikidata.org/w/api.php?action=wbgetentities&ids=' + encodeURIComponent(qid) + '&props=claims&format=json');
+  const claims = entity && typeof entity === 'object'
+    ? ((entity as { entities?: Record<string, { claims?: Record<string, unknown> }> }).entities?.[qid]?.claims ?? {})
+    : {};
+  const wanted: [string, string, number][] = [
+    ['P569', 'Born', 1],
+    ['P570', 'Died', 1],
+    ['P26', 'Spouse', 2],
+    ['P40', 'Children', 3],
+    ['P22', 'Father', 1],
+    ['P25', 'Mother', 1],
+    ['P106', 'Occupation', 3],
+    ['P166', 'Awards', 3],
+    ['P69', 'Educated at', 2],
+  ];
+  const ids = new Set<string>();
+  const pending: { label: string; values: string[] }[] = [];
+  for (const [property, label, limit] of wanted) {
+    const rows = Array.isArray(claims[property]) ? claims[property] as unknown[] : [];
+    const values: string[] = [];
+    for (const row of rows) {
+      if (values.length >= limit || !row || typeof row !== 'object') continue;
+      const snak = (row as { mainsnak?: { datavalue?: { value?: unknown } } }).mainsnak?.datavalue?.value;
+      if (!snak || typeof snak !== 'object') continue;
+      const data = snak as { time?: unknown; id?: unknown };
+      if (typeof data.time === 'string') {
+        const formatted = wikiDate(data.time);
+        if (formatted) values.push(formatted);
+      } else if (typeof data.id === 'string') {
+        ids.add(data.id);
+        values.push(data.id);
+      }
+    }
+    if (values.length) pending.push({ label, values });
+  }
+  const labels = new Map<string, string>();
+  if (ids.size) {
+    const resolved = await readJson('https://www.wikidata.org/w/api.php?action=wbgetentities&ids=' + [...ids].slice(0, 20).join('|') + '&props=labels&languages=en&format=json');
+    const entities = resolved && typeof resolved === 'object' ? (resolved as { entities?: Record<string, { labels?: { en?: { value?: string } } }> }).entities : undefined;
+    if (entities) {
+      for (const [id, row] of Object.entries(entities)) {
+        const label = row.labels?.en?.value;
+        if (label) labels.set(id, label);
+      }
+    }
+  }
+  return pending.flatMap((row) => {
+    const value = row.values.map((item) => labels.get(item) ?? item).filter((item) => !/^Q\d+$/.test(item)).join(', ');
+    return value ? [{ label: row.label, value }] : [];
+  }).slice(0, 6);
+}
+
 export async function searchWeb(name: string): Promise<WebLookup> {
   const query = encodeURIComponent(name);
-  const [wiki, duck] = await Promise.allSettled([
+  const [wiki, duck, pictures] = await Promise.allSettled([
     readJson('https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=' + query + '&srlimit=8&format=json'),
     readJson('https://api.duckduckgo.com/?q=' + query + '&format=json&no_html=1&skip_disambig=1'),
+    readJson('https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=' + query + '&gsrlimit=12&prop=pageimages|info&inprop=url&piprop=thumbnail&pithumbsize=360&format=json'),
   ]);
 
   const results: Result[] = [];
   const seen = new Set<string>();
   let panel: Panel | undefined;
   let photo: string | undefined;
+  const images: WebImage[] = [];
 
   if (duck.status === 'fulfilled' && duck.value && typeof duck.value === 'object') {
     const data = duck.value as Record<string, unknown>;
@@ -145,14 +215,39 @@ export async function searchWeb(name: string): Promise<WebLookup> {
             title: typeof data.title === 'string' ? data.title : lead.title,
             subtitle: typeof data.description === 'string' ? data.description : panel?.subtitle,
             description: description.slice(0, 600),
+            source: 'Wikipedia',
           };
         }
         const thumb = data.thumbnail && typeof data.thumbnail === 'object' ? httpsUrl((data.thumbnail as { source?: unknown }).source) : undefined;
         if (thumb) photo = thumb;
+        if (typeof data.wikibase_item === 'string' && panel) {
+          try {
+            const facts = await wikiFacts(data.wikibase_item);
+            if (facts.length) panel = { ...panel, facts };
+          } catch {}
+        }
       }
     } catch {}
   }
 
+  if (pictures.status === 'fulfilled' && pictures.value && typeof pictures.value === 'object') {
+    const pages = (pictures.value as { query?: { pages?: unknown } }).query?.pages;
+    if (pages && typeof pages === 'object') {
+      for (const page of Object.values(pages as Record<string, unknown>)) {
+        if (!page || typeof page !== 'object') continue;
+        const row = page as Record<string, unknown>;
+        const title = typeof row.title === 'string' ? row.title.slice(0, 100) : '';
+        const url = httpsUrl(row.fullurl) ?? (title ? 'https://en.wikipedia.org/wiki/' + encodeURIComponent(title.replace(/ /g, '_')) : undefined);
+        const thumb = row.thumbnail && typeof row.thumbnail === 'object' ? httpsUrl((row.thumbnail as { source?: unknown }).source) : undefined;
+        if (!title || !url || !thumb || images.length >= 12) continue;
+        images.push({ title, url, thumb });
+      }
+    }
+  }
+  if (photo && !images.some((image) => image.thumb === photo)) {
+    images.unshift({ title: panel?.title ?? name, url: lead?.url ?? photo, thumb: photo });
+  }
+
   if (!results.length) throw new Error('No live results');
-  return { results, panel, photo };
+  return { results, panel, photo, images: images.length ? images : undefined };
 }
