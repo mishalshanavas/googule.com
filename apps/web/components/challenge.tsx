@@ -27,8 +27,17 @@ export function Challenge({ action, onToken }: { action: Action; onToken: (token
   const local = process.env.NODE_ENV === 'development';
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [verified, setVerified] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const container = useRef<HTMLDivElement>(null);
   const widgetId = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (local || !key || verified || failed) return;
+    const timer = window.setTimeout(() => setWaiting(true), 15000);
+    return () => window.clearTimeout(timer);
+  }, [local, key, verified, failed, attempt]);
 
   useEffect(() => {
     if (local) {
@@ -37,10 +46,15 @@ export function Challenge({ action, onToken }: { action: Action; onToken: (token
     }
     const widget = window.turnstile;
     if (!key || !widget || !container.current || !loaded) return;
-    const clear = () => onToken('');
+    const clear = () => { setVerified(false); onToken(''); };
     const id = widget.render(container.current, {
       sitekey: key, action,
-      callback: (token) => { setFailed(false); onToken(token); },
+      callback: (token) => {
+        setVerified(true);
+        setFailed(false);
+        setWaiting(false);
+        onToken(token);
+      },
       'expired-callback': clear,
       'timeout-callback': () => { clear(); setFailed(true); },
       'error-callback': () => { clear(); setFailed(true); }, size: 'flexible',
@@ -59,6 +73,8 @@ export function Challenge({ action, onToken }: { action: Action; onToken: (token
       return;
     }
     setFailed(false);
+    setWaiting(false);
+    setAttempt(value => value + 1);
     onToken('');
     window.turnstile.reset(widgetId.current);
   }
@@ -68,8 +84,8 @@ export function Challenge({ action, onToken }: { action: Action; onToken: (token
   return <>
     <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" onReady={() => setLoaded(true)} onError={() => setFailed(true)} />
     <div ref={container} className="challenge" />
-    {failed && <div role="alert">
-      <p>Verification couldn’t finish.</p>
+    {(failed || waiting) && <div role={failed ? 'alert' : 'status'}>
+      <p>{failed ? 'Verification couldn’t finish.' : 'Verification is taking longer than usual.'}</p>
       <button type="button" className="secondary" onClick={retry}>Retry verification</button>
     </div>}
   </>;
