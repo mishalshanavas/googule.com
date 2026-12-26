@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { firstName, PAGE_SIZE, searchPath, type Lookup } from '../../../packages/shared/profile';
 import { Brand, SearchBox } from './brand';
 import { Challenge } from './challenge';
@@ -20,6 +20,7 @@ export function Search() {
   const [attempt, setAttempt] = useState(0);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     const q = firstName(new URLSearchParams(location.search));
@@ -54,8 +55,14 @@ export function Search() {
   const total = profile ? Math.ceil(profile.results.length / PAGE_SIZE) : 0;
   const start = (page - 1) * PAGE_SIZE;
 
+  function goToPage(number: number) {
+    setPage(number);
+    heading.current?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+
   return <>
-    <header className="search-header"><Brand badge /><SearchBox initial={name} key={name} /></header>
+    <header className="search-header results-header"><Brand badge /><SearchBox initial={name} key={name} /></header>
     <main className="search-main">
       {!loaded || (name && !lookup && !error) ? <p role="status">Loading results…</p> : null}
       {loaded && !name && <p>Enter a name to see its search page.</p>}
@@ -63,22 +70,25 @@ export function Search() {
       {lookup?.status === 'unavailable' && <h1>This name is unavailable.</h1>}
       {profile && <>
         <div className="result-heading">
-          <div><p className="eyebrow">{lookup?.status === 'missing' ? 'Fictional results' : 'Parody results'}</p><h1>{name}</h1></div>
-          <button className="secondary" onClick={async () => setShareMessage(await copyText(share))}>Copy search link</button>
+          <h1 ref={heading} tabIndex={-1} className="sr-only">Search results for {name}</h1>
+          <p role="status">{lookup?.status === 'missing' ? 'Fictional results' : 'Search results'} · {start + 1}–{Math.min(start + PAGE_SIZE, profile.results.length)} of {profile.results.length}</p>
+          <button className="text-button" onClick={async () => setShareMessage(await copyText(share))}>Copy search link</button>
         </div>
         {shareMessage && <div className="inline-status"><p role="status">{shareMessage}</p>{shareMessage !== 'Link copied.' &&
           <input aria-label="Search link" readOnly value={share} onFocus={(event) => event.currentTarget.select()} />}</div>}
         {lookup?.status === 'missing' && <aside className="creation-banner">
-          <div><strong>Make this page your own</strong><p>Write your own results and share your moment of fictional fame.</p></div>
-          <a className="primary" href={'/create' + searchPath(name).slice(7)}>Create a profile</a>
+          <span>This name has no profile yet.</span>
+          <a className="text-button" href={'/create' + searchPath(name).slice(7)}>Create a profile</a>
         </aside>}
         <div className="results-grid">
           <div className="results-column">
             <ResultCards results={profile.results.slice(start, start + PAGE_SIZE)} start={start} />
             {total > 1 && <nav className="pagination" aria-label="Results pages">
+              {page > 1 && <button onClick={() => goToPage(page - 1)}>Previous</button>}
               {Array.from({ length: total }, (_, index) => index + 1).map((number) =>
                 <button key={number} aria-current={number === page ? 'page' : undefined} aria-label={'Page ' + number}
-                  onClick={() => { setPage(number); window.scrollTo(0, 0); }}>{number}</button>)}
+                  onClick={() => goToPage(number)}>{number}</button>)}
+              {page < total && <button onClick={() => goToPage(page + 1)}>Next</button>}
             </nav>}
             <Extras />
             <div className="report">

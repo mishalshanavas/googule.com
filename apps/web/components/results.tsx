@@ -3,7 +3,10 @@ import type { Profile, Result } from '../../../packages/shared/profile';
 export function ResultCards({ results, start = 0 }: { results: Result[]; start?: number }) {
   return <ol className="result-list" start={start + 1}>
     {results.map((result, index) => <li className="result-card" key={start + index}>
-      <span className="display-url">{result.displayUrl}</span>
+      <div className="result-source">
+        <span className="source-mark" aria-hidden="true" />
+        <span className="display-url">{result.displayUrl}</span>
+      </div>
       <h3>{result.title}</h3>
       <p>{result.date && <><time dateTime={result.date}>{result.date}</time> · </>}{result.snippet}</p>
     </li>)}

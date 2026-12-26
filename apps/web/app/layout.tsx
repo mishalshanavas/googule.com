@@ -5,7 +5,7 @@ import './style.css';
 
 export const metadata: Metadata = {
   title: { default: 'Googule', template: '%s · Googule' },
-  description: 'A parody search engine for the famously ordinary.',
+  description: 'Search for a name or create a parody search profile.',
   referrer: 'no-referrer',
 };
 
