@@ -1,0 +1,38 @@
+{
+  "name": "googule",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "tsx apps/api/local.ts",
+    "build": "npm run build --workspace apps/web",
+    "check": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "package:lambda": "node infra/package-lambda.mjs",
+    "cdk": "cdk"
+  },
+  "type": "module",
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1197.0",
+    "@aws-sdk/client-s3": "^3.1197.0",
+    "@aws-sdk/lib-dynamodb": "^3.1197.0",
+    "@aws-sdk/s3-request-presigner": "^3.1197.0",
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "aws-cdk": "^2.1152.0",
+    "aws-cdk-lib": "^2.279.0",
+    "constructs": "^10.8.1",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  }
+}

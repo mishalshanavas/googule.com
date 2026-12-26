@@ -1,0 +1,100 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { firstName, PAGE_SIZE, searchPath, type Lookup } from '../../../packages/shared/profile';
+import { Brand, SearchBox } from './brand';
+import { Challenge } from './challenge';
+import { copyText, responseData, write } from './api';
+import { Extras, fictionalProfile, KnowledgePanel, ResultCards } from './results';
+
+export function Search() {
+  const [name, setName] = useState('');
+  const [loaded, setLoaded] = useState(false);
+  const [lookup, setLookup] = useState<Lookup>();
+  const [error, setError] = useState('');
+  const [page, setPage] = useState(1);
+  const [share, setShare] = useState('');
+  const [shareMessage, setShareMessage] = useState('');
+  const [reporting, setReporting] = useState(false);
+  const [challenge, setChallenge] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const q = firstName(new URLSearchParams(location.search));
+    setName(q);
+    setLoaded(true);
+    if (!q) return;
+    document.title = q + ' · Googule';
+    setShare(location.origin + searchPath(q));
+    const abort = new AbortController();
+    fetch('/api/profile' + searchPath(q).slice(7), { signal: abort.signal })
+      .then(responseData<Lookup>)
+      .then(setLookup)
+      .catch((err: Error) => { if (err.name !== 'AbortError') setError(err.message); });
+    return () => abort.abort();
+  }, []);
+
+  async function report() {
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await write<{ status: string }>('/api/report', { name, challenge });
+      setMessage(result.status === 'duplicate' ? 'You already reported this name.' : 'Thanks. Your report has been received.');
+      setReporting(false);
+    } catch (err) {
+      setMessage((err as Error).message);
+      setChallenge('');
+      setAttempt((value) => value + 1);
+    } finally { setBusy(false); }
+  }
+
+  const profile = lookup?.status === 'missing' ? fictionalProfile(name) : lookup?.status === 'published' ? lookup.profile : undefined;
+  const total = profile ? Math.ceil(profile.results.length / PAGE_SIZE) : 0;
+  const start = (page - 1) * PAGE_SIZE;
+
+  return <>
+    <header className="search-header"><Brand badge /><SearchBox initial={name} key={name} /></header>
+    <main className="search-main">
+      {!loaded || (name && !lookup && !error) ? <p role="status">Loading results…</p> : null}
+      {loaded && !name && <p>Enter a name to see its search page.</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {lookup?.status === 'unavailable' && <h1>This name is unavailable.</h1>}
+      {profile && <>
+        <div className="result-heading">
+          <div><p className="eyebrow">{lookup?.status === 'missing' ? 'Fictional results' : 'Parody results'}</p><h1>{name}</h1></div>
+          <button className="secondary" onClick={async () => setShareMessage(await copyText(share))}>Copy search link</button>
+        </div>
+        {shareMessage && <div className="inline-status"><p role="status">{shareMessage}</p>{shareMessage !== 'Link copied.' &&
+          <input aria-label="Search link" readOnly value={share} onFocus={(event) => event.currentTarget.select()} />}</div>}
+        {lookup?.status === 'missing' && <aside className="creation-banner">
+          <div><strong>Make this page your own</strong><p>Write your own results and share your moment of fictional fame.</p></div>
+          <a className="primary" href={'/create' + searchPath(name).slice(7)}>Create a profile</a>
+        </aside>}
+        <div className="results-grid">
+          <div className="results-column">
+            <ResultCards results={profile.results.slice(start, start + PAGE_SIZE)} start={start} />
+            {total > 1 && <nav className="pagination" aria-label="Results pages">
+              {Array.from({ length: total }, (_, index) => index + 1).map((number) =>
+                <button key={number} aria-current={number === page ? 'page' : undefined} aria-label={'Page ' + number}
+                  onClick={() => { setPage(number); window.scrollTo(0, 0); }}>{number}</button>)}
+            </nav>}
+            <Extras />
+            <div className="report">
+              {!reporting && <button className="text-button" onClick={() => { setMessage(''); setReporting(true); }}>Report this name</button>}
+              {reporting && <>
+                <p>Report results that contain abuse or inappropriate content.</p>
+                <Challenge key={attempt} action="report" onToken={setChallenge} />
+                <div className="actions"><button className="secondary" onClick={report} disabled={!challenge || busy}>Submit report</button>
+                  <button className="text-button" onClick={() => { setReporting(false); setChallenge(''); }}>Cancel</button></div>
+              </>}
+              <p role="status">{message}</p>
+            </div>
+          </div>
+          <KnowledgePanel panel={profile.panel} photo={lookup?.status === 'published' && lookup.hasPhoto ? '/api/photo' + searchPath(name).slice(7) : undefined} />
+        </div>
+      </>}
+    </main>
+  </>;
+}

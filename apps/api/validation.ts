@@ -1,0 +1,101 @@
+import { ID_PATTERN, MAX_NAME_LENGTH, MAX_PROFILE_BYTES, MAX_RESULTS, normalizeName, type Profile } from '../../packages/shared/profile';
+import { blockedName, blockedText } from '../../packages/shared/moderation';
+
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string, readonly retryAfter?: number) {
+    super(message);
+  }
+}
+
+function invalid(message: string): never {
+  throw new ApiError(400, message);
+}
+
+export function record(value: unknown, label: string): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) invalid(label + ' must be an object.');
+  return value as Record<string, unknown>;
+}
+
+export function nameInput(value: unknown) {
+  if (typeof value !== 'string') invalid('Enter a name.');
+  const name = normalizeName(value);
+  if (!name || name.startsWith('#') || name.length > MAX_NAME_LENGTH || !/[\p{L}\p{N}]/u.test(name) || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(name)) {
+    invalid('Enter a name of up to 80 characters using letters or numbers.');
+  }
+  return name;
+}
+
+export function writeName(value: unknown) {
+  const name = nameInput(value);
+  if (blockedName(name)) throw new ApiError(422, 'This name is unavailable. Choose another name.');
+  return name;
+}
+
+function field(value: unknown, label: string, limit: number) {
+  if (typeof value !== 'string') invalid(label + ' is required.');
+  const clean = value.trim();
+  if (!clean || clean.length > limit || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(clean)) {
+    invalid(label + ' must be between 1 and ' + limit + ' characters on one line.');
+  }
+  if (blockedText(clean)) throw new ApiError(422, label + ' contains text that cannot be published.');
+  return clean;
+}
+
+function displayUrl(value: unknown, label: string) {
+  const clean = field(value, label, 180);
+  if (!/^(?:https?:\/\/)?[^\s/@?#<>]+\.[^\s/@?#<>.]+(?:[/?#][^\s<>]*)?$/iu.test(clean)) {
+    invalid(label + ' must be a domain or web address, such as digest.example/profile.');
+  }
+  try {
+    const url = new URL(/^https?:\/\//i.test(clean) ? clean : 'https://' + clean);
+    if (!url.hostname.includes('.') || url.username || url.password || clean.includes('\\')) throw new Error();
+  } catch {
+    invalid(label + ' must be a valid web address.');
+  }
+  return clean;
+}
+
+function dateInput(value: unknown, label: string) {
+  const date = field(value, label, 10);
+  const time = Date.parse(date);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== date) {
+    invalid(label + ' must be a valid date in YYYY-MM-DD format.');
+  }
+  return date;
+}
+
+export function profileInput(value: unknown): Profile {
+  const input = record(value, 'Profile');
+  if (!Array.isArray(input.results) || input.results.length < 1 || input.results.length > MAX_RESULTS) {
+    invalid('Add between 1 and 30 results.');
+  }
+  const results = input.results.map((value, index) => {
+    const label = 'Result ' + (index + 1);
+    const result = record(value, label);
+    return {
+      title: field(result.title, label + ' title', 100),
+      displayUrl: displayUrl(result.displayUrl, label + ' display URL'),
+      snippet: field(result.snippet, label + ' snippet', 320),
+      ...(result.date !== undefined && result.date !== '' ? { date: dateInput(result.date, label + ' date') } : {}),
+    };
+  });
+  const profile: Profile = { results };
+  if (input.panel !== undefined) {
+    const panel = record(input.panel, 'Knowledge panel');
+    profile.panel = {
+      title: field(panel.title, 'Panel title', 100),
+      description: field(panel.description, 'Panel description', 600),
+      ...(panel.subtitle !== undefined && panel.subtitle !== '' ? { subtitle: field(panel.subtitle, 'Panel subtitle', 100) } : {}),
+    };
+  }
+  // Enforce the limit on the submitted object as well as on the sanitized representation.
+  if (Buffer.byteLength(JSON.stringify(input)) > MAX_PROFILE_BYTES || Buffer.byteLength(JSON.stringify(profile)) > MAX_PROFILE_BYTES) {
+    throw new ApiError(413, 'The profile exceeds 12 KiB. Shorten the text or remove some results.');
+  }
+  return profile;
+}
+
+export function uploadId(value: unknown) {
+  if (typeof value !== 'string' || !ID_PATTERN.test(value)) invalid('Choose a photo and upload it again.');
+  return value;
+}

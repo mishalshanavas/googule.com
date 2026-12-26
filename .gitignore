@@ -1,0 +1,10 @@
+node_modules/
+.next/
+out/
+dist/
+cdk.out*/
+cdk.context.json
+*.tsbuildinfo
+.env*
+!.env.example
+next-env.d.ts
