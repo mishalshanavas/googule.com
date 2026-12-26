@@ -525,12 +525,6 @@ img { max-width: 100%; }
 .result-stats, .inline-status { color: var(--faint); font-size: 14px; }
 .inline-status { margin-top: 8px; max-width: 652px; }
 .empty-title { font-size: 1.35rem; font-weight: 400; margin: 18px 0; }
-.no-results {
-  margin-top: 12px;
-  padding: 16px 0 8px;
-  max-width: 652px;
-}
-.no-results h1 { font-size: 20px; font-weight: 400; overflow-wrap: anywhere; }
 
 .results-grid {
   display: grid;
@@ -870,7 +864,7 @@ img { max-width: 100%; }
   }
 
   .clear-search { animation: search-appear 140ms ease-out both; }
-  .no-results, .results-grid { animation: search-appear 180ms ease-out both; }
+  .results-grid { animation: search-appear 180ms ease-out both; }
 
   .related-list a > svg:last-child {
     transition: translate 140ms ease;

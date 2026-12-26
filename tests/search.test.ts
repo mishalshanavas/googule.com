@@ -6,13 +6,23 @@ import { SearchBox } from '../apps/web/components/brand';
 import { RelatedSearches, ResultCards } from '../apps/web/components/results';
 import { SearchNavigation, searchView, selectResults } from '../apps/web/components/search-navigation';
 import { demoProfiles } from '../packages/shared/demo-profiles';
-import { firstName, searchPath, searchSubmissionPath } from '../packages/shared/profile';
+import { firstName, searchPath, searchSubmissionPath, webSearchUrl } from '../packages/shared/profile';
 
 test('the home search form submits only to Googule', () => {
   const html = renderToStaticMarkup(createElement(SearchBox, { home: true }));
   assert.match(html, /<form[^>]*action="\/search"/);
   assert.match(html, /name="q"/);
   assert.doesNotMatch(html, /formaction=|google\.com/i);
+});
+
+test('external searches send only the normalized query, even with reserved characters', () => {
+  const query = '  Hai & tea #1?  ';
+  const submitted = new URL(searchSubmissionPath(query), 'https://googule.com');
+  const url = new URL(webSearchUrl(firstName(submitted.searchParams)));
+  assert.equal(url.origin, 'https://www.google.com');
+  assert.equal(url.pathname, '/search');
+  assert.deepEqual([...url.searchParams], [['q', 'hai & tea #1?']]);
+  assert.equal(url.hash, '');
 });
 
 test('submitted searches add fixed decoration while share links stay clean', () => {

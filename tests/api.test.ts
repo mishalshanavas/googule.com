@@ -151,7 +151,7 @@ test('three distinct reports hide names with or without a profile and their prev
     assert.match(before.headers.get('x-robots-tag')!, /noindex/);
     const beforeHtml = await before.text();
     assert.match(beforeHtml, name === 'a sample' ? /Details &lt; &amp; &quot;notes&quot;/ : /generated sample/);
-    if (name !== 'a sample') assert.match(beforeHtml, /No results found\. Create a Googule profile/);
+    if (name !== 'a sample') assert.match(beforeHtml, /Open this search to see web results on Google/);
     const report = (ip: string, spoofed: string) => request('/api/report', 'POST', { name, challenge: 'report' }, ip, {
       'x-googule-viewer-ip': spoofed, 'x-forwarded-for': spoofed,
     });

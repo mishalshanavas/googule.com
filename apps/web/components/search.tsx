@@ -2,7 +2,7 @@
 
 import { Flag, Search as SearchIcon, Share2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { firstName, PAGE_SIZE, searchPath, type Lookup } from '../../../packages/shared/profile';
+import { firstName, PAGE_SIZE, searchPath, webSearchUrl, type Lookup } from '../../../packages/shared/profile';
 import { Brand, SearchBox } from './brand';
 import { Challenge } from './challenge';
 import { copyText, responseData, write } from './api';
@@ -43,7 +43,11 @@ export function Search({ demoPhoto }: {
     const abort = new AbortController();
     fetch('/api/profile' + searchPath(q).slice(7), { signal: abort.signal })
       .then(responseData<Lookup>)
-      .then(setLookup)
+      .then((result) => {
+        if (abort.signal.aborted) return;
+        setLookup(result);
+        if (result.status === 'missing') window.location.replace(webSearchUrl(q));
+      })
       .catch((err: Error) => { if (err.name !== 'AbortError') setError(err.message); });
     return () => abort.abort();
   }, []);
@@ -62,7 +66,7 @@ export function Search({ demoPhoto }: {
     } finally { setBusy(false); }
   }
 
-  const missing = lookup?.status === 'missing';
+  const webUrl = lookup?.status === 'missing' ? webSearchUrl(name) : undefined;
   const profile = lookup?.status === 'published' ? lookup.profile : undefined;
   const results = profile ? selectResults(profile.results, view, newest) : [];
   const total = Math.ceil(results.length / PAGE_SIZE);
@@ -90,7 +94,7 @@ export function Search({ demoPhoto }: {
         onClick={() => document.getElementById(searchInputId)?.focus()}>
         <SearchIcon size={19} aria-hidden="true" />
       </button>
-      {(profile || missing) && <a className="rail-btn search-rail-report" href="#report-name"
+      {profile && <a className="rail-btn search-rail-report" href="#report-name"
         aria-label="Report this name" title="Report this name"><Flag size={18} aria-hidden="true" /></a>}
     </aside>
     <header className="search-header">
@@ -110,9 +114,7 @@ export function Search({ demoPhoto }: {
       {loaded && !name && <p className="result-stats">Enter a name to search for a profile.</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {lookup?.status === 'unavailable' && <h1 className="empty-title">This name is unavailable.</h1>}
-      {missing && <section className="no-results" aria-labelledby="no-results-heading">
-        <h1 id="no-results-heading">No results found for “{name}”</h1>
-      </section>}
+      {webUrl && <p role="status"><a href={webUrl} referrerPolicy="no-referrer">Search Google for “{name}”</a></p>}
       {profile && <>
         <h1 ref={heading} tabIndex={-1} className="sr-only">{viewLabels[view]} results for {name}</h1>
         <div className="results-grid">
@@ -138,7 +140,7 @@ export function Search({ demoPhoto }: {
             photoLabel={approvedPhoto ? undefined : placeholder?.alt} inSearch />}
         </div>
       </>}
-      {(profile || missing) && <div id="report-name" className="report" tabIndex={-1}>
+      {profile && <div id="report-name" className="report" tabIndex={-1}>
         {!reporting && <button className="text-button" onClick={() => { setMessage(''); setReporting(true); }}>Report this name</button>}
         {reporting && <>
           <p>Report results that contain abuse or inappropriate content.</p>

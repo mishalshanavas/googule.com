@@ -1,6 +1,6 @@
 # Googule
 
-Googule is a parody search engine. It accepts copied search URLs such as `https://googule.com/search?q=mishal&oq=mishal` and uses the first `q`. Each search page has a clean share link. Saved parody profiles show the results their authors wrote. For names without a profile, the page shows a no-results message. Users can create profiles from the homepage and receive a private edit link that can be saved and reused.
+Googule is a parody search engine. It accepts copied search URLs such as `https://googule.com/search?q=mishal&oq=mishal` and uses the first `q`. Each search page has a clean share link. Saved parody profiles show the results their authors wrote. If the profile lookup returns `missing`, the browser opens a Google search for that query in the same tab. Users can create profiles from the homepage and receive a private edit link that can be saved and reused.
 
 ## Local development
 

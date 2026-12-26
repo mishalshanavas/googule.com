@@ -41,7 +41,7 @@ export function SearchBox({ initial = '', home = false, inputId, onAsk, askOpen 
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg>
       </a> : null}
       <input ref={input} id={inputId} aria-label="Search" name="q" value={name} onChange={(event) => setName(event.target.value)}
-        placeholder="Search for a profile" maxLength={MAX_NAME_LENGTH} required autoComplete="off" autoFocus={home} />
+        placeholder="Search for a name or keyword" maxLength={MAX_NAME_LENGTH} required autoComplete="off" autoFocus={home} />
       {name && <button type="button" className="clear-search" aria-label="Clear search" onClick={() => {
         setName('');
         input.current?.focus();

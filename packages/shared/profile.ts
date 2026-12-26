@@ -71,6 +71,10 @@ export function searchPath(name: string) {
   return '/search?' + new URLSearchParams({ q: normalizeName(name) });
 }
 
+export function webSearchUrl(name: string) {
+  return 'https://www.google.com' + searchPath(name);
+}
+
 // Fixed decoration shared by every submission. The app does not read these values.
 const SEARCH_URL_DECORATION = 'Rm4Lk2PxW9nV7eB5rQz8uYf3N0cJd6tHa4sXw1oGq9mCk2iLe7pD5yVb8Tj0xR' +
   's6Nf3ZuA9hQ2vE8mL0wK7bC4dX1pY5rJ9nTf6oGq3Ve8iH2uP7kWa0zD4sM1Bc' +

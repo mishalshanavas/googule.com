@@ -68,7 +68,7 @@ function preview(origin: string, name?: string, lookup?: Lookup) {
   const summary = escapeHtml(lookup?.status === 'published'
     ? lookup.profile.results[0].snippet
     : lookup?.status === 'missing'
-      ? 'No results found. Create a Googule profile for this name.'
+      ? 'Open this search to see web results on Google.'
       : 'Parody search from Googule.');
   const link = escapeHtml(origin + (visible ? searchPath(name) : '/'));
   const thumbnail = lookup?.status === 'published' && lookup.hasPhoto && name
