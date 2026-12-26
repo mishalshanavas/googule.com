@@ -69,21 +69,24 @@ test('only a confirmed profile miss reaches the web search provider', async () =
   assert.deepEqual(calls, ['hai']);
 });
 
-test('Tavily is server-only, filters unsafe links and falls back at the monthly limit', async (t) => {
+test('Tavily uses keyless search by default, filters unsafe links and falls back at the limit', async (t) => {
   const original = process.env.TAVILY_API_KEY;
-  process.env.TAVILY_API_KEY = 'test-key';
+  delete process.env.TAVILY_API_KEY;
   t.after(() => {
     if (original === undefined) delete process.env.TAVILY_API_KEY;
     else process.env.TAVILY_API_KEY = original;
   });
   const store = new MemoryStore();
+  const limits: number[] = [];
+  store.rate = async (_, __, limit) => { limits.push(limit); return true; };
   const providers: string[] = [];
   const request: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     providers.push(url.hostname);
     const token = new Headers(init?.headers).get('Authorization');
     if (url.hostname === 'api.tavily.com') {
-      assert.equal(token, 'Bearer test-key');
+      assert.equal(token, process.env.TAVILY_API_KEY ? 'Bearer test-key' : null);
+      assert.equal(new Headers(init?.headers).get('X-Tavily-Access-Mode'), token ? null : 'keyless');
       assert.equal(init?.method, 'POST');
       const body = JSON.parse(String(init?.body));
       assert.equal(body.query, 'hai & tea');
@@ -99,9 +102,12 @@ test('Tavily is server-only, filters unsafe links and falls back at the monthly 
   };
   const result = await searchWeb('hai & tea', 'all', store, request);
   assert.deepEqual(result.results.map(item => item.url), ['https://example.org/tea']);
+  process.env.TAVILY_API_KEY = 'test-key';
+  await searchWeb('hai & tea', 'all', store, request);
+  assert.deepEqual(limits, [30, 1000]);
   store.rate = async () => false;
   const fallback = await searchWeb('hai & tea', 'all', store, request);
-  assert.deepEqual(providers, ['api.tavily.com', 'en.wikipedia.org', 'en.wiktionary.org']);
+  assert.deepEqual(providers, ['api.tavily.com', 'api.tavily.com', 'en.wikipedia.org', 'en.wiktionary.org']);
   assert.equal(fallback.results.length, 2);
 });
 

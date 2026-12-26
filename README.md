@@ -1,8 +1,8 @@
 # Googule
 
-Googule is a parody search engine. It accepts copied search URLs such as `https://googule.com/search?q=mishal&oq=mishal` and uses the first `q`. Each search page has a clean share link. Saved parody profiles show the results their authors wrote. When there is no matching profile, `/api/search` uses Tavily for general web results if configured. Wikipedia and Wiktionary provide the fallback. The Images tab searches Wikimedia Commons and Books searches Open Library. The separate `/api/profile` endpoint handles profile lookups only. Users can create profiles from the homepage and receive a private edit link that can be saved and reused.
+Googule is a parody search engine. It accepts copied search URLs such as `https://googule.com/search?q=mishal&oq=mishal` and uses the first `q`. Each search page has a clean share link. Saved parody profiles show the results their authors wrote. When there is no matching profile, `/api/search` uses Tavily for general web results. Wikipedia and Wiktionary provide the fallback. The Images tab searches Wikimedia Commons and Books searches Open Library. The separate `/api/profile` endpoint handles profile lookups only. Users can create profiles from the homepage and receive a private edit link that can be saved and reused.
 
-For general web search, set `TAVILY_API_KEY` as a server secret. Use the free Researcher plan with pay-as-you-go disabled. Googule reserves one slot per basic search and limits the site to 1,000 requests per UTC calendar month. Without a key, or if the service fails or reaches its limit, Googule uses the free reference sources.
+Googule defaults to free keyless Tavily search with a site-wide cap of 30 requests per UTC day. To use the free Researcher plan with pay-as-you-go disabled, set `TAVILY_API_KEY` as a server secret. The keyed cap is 1,000 requests per UTC calendar month. If the service fails or reaches its limit, Googule uses the free reference sources.
 
 ## Local development
 

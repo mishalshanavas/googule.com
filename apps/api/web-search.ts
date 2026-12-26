@@ -71,17 +71,23 @@ async function images(query: string, request: typeof fetch) {
   });
 }
 
-async function tavilyResults(query: string, store: Store, key: string, request: typeof fetch): Promise<Result[]> {
+async function tavilyResults(query: string, store: Store, request: typeof fetch): Promise<Result[]> {
+  const key = process.env.TAVILY_API_KEY?.trim();
   const now = new Date();
-  const month = now.toISOString().slice(0, 7);
-  const expires = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1) / 1000;
+  const period = now.toISOString().slice(0, key ? 7 : 10);
+  const expires = key
+    ? Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1) / 1000
+    : Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) / 1000;
   // Reserve a slot atomically across all Amplify instances before sending a request.
-  if (!await store.rate('tavily:' + month, expires, 1000)) return [];
+  if (!await store.rate('tavily:' + period, expires, key ? 1000 : 30)) return [];
   const url = new URL('https://api.tavily.com/search');
   const data = await readJson<{ results: { title: string; url: string; content?: string }[] }>(
     url, request, {
       method: 'POST',
-      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(key ? { Authorization: 'Bearer ' + key } : { 'X-Tavily-Access-Mode': 'keyless' }),
+      },
       body: JSON.stringify({ query, search_depth: 'basic', auto_parameters: false, max_results: 20 }),
     },
   );
@@ -104,11 +110,8 @@ export async function searchWeb(query: string, view: WebView, store: Store, requ
     if (view === 'images') response.images = await images(query, request);
     else if (view === 'books') response.results = await books(query, request);
     else {
-      const key = process.env.TAVILY_API_KEY;
-      if (key) {
-        response.results = await tavilyResults(query, store, key, request).catch(() => []);
-        if (response.results.length) return response;
-      }
+      response.results = await tavilyResults(query, store, request).catch(() => []);
+      if (response.results.length) return response;
       const sources = await Promise.allSettled([
         articles('en.wikipedia.org', query, 20, request),
         articles('en.wiktionary.org', query, 3, request),
