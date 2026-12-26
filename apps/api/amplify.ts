@@ -12,14 +12,15 @@ function config(key: string) {
   return value;
 }
 
-const origin = 'https://googule-com.amplify.app';
-const api = buildApi({
-  origin,
+const defaultHost = 'googule-com.amplify.app';
+const hosts = [defaultHost, 'googule.com', 'www.googule.com'];
+const services = {
   store: new DynamoStore(config('PROFILE_TABLE')),
   photos: new S3Photos(config('SITE_BUCKET')),
   ipSecret: config('IP_HASH_SECRET'),
-  verify: turnstile(config('TURNSTILE_SECRET'), [new URL(origin).hostname, 'googule.com', 'www.googule.com']),
-});
+  verify: turnstile(config('TURNSTILE_SECRET'), hosts),
+};
+const apis = new Map(hosts.map(host => [host, buildApi({ ...services, origin: 'https://' + host })]));
 
 const search = readFileSync(new URL('../apps/web/out/search/index.html', import.meta.url));
 const create = readFileSync(new URL('../apps/web/out/create/index.html', import.meta.url));
@@ -27,7 +28,10 @@ const edit = readFileSync(new URL('../apps/web/out/edit/index.html', import.meta
 const previews = /facebookexternalhit|facebot|twitterbot|linkedinbot|slackbot|discordbot|whatsapp|telegrambot/i;
 
 async function handle(req: IncomingMessage) {
-  const url = new URL(req.url ?? '/', origin);
+  // Use only known production hosts when constructing private links and previews.
+  const requestedHost = req.headers.host?.toLowerCase() ?? '';
+  const host = apis.has(requestedHost) ? requestedHost : defaultHost;
+  const url = new URL(req.url ?? '/', 'https://' + host);
   const method = req.method ?? 'GET';
   const read = method === 'GET' || method === 'HEAD';
   const headers = new Headers(req.headers as Record<string, string>);
@@ -65,7 +69,7 @@ async function handle(req: IncomingMessage) {
   }
   // CloudFront appends the viewer address after any values supplied by the client.
   const viewer = headers.get('x-forwarded-for')?.split(',').at(-1)?.trim();
-  return api(new Request(url, init), viewer);
+  return apis.get(host)!(new Request(url, init), viewer);
 }
 
 createServer(async (req, res) => {
