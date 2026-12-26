@@ -125,14 +125,16 @@ test('rate limits are atomic, are scoped to verified IP and return a retry time'
   }
 });
 
-test('three distinct reports hide generated and saved results and their preview text', async () => {
+test('three distinct reports hide names with or without a profile and their preview text', async () => {
   const { request, create } = fixture();
   await create();
   for (const name of ['a sample', 'generated sample']) {
     const q = '?q=' + encodeURIComponent(name);
     const before = await request('/api/preview' + q);
     assert.match(before.headers.get('x-robots-tag')!, /noindex/);
-    assert.match(await before.text(), name === 'a sample' ? /Details &lt; &amp; &quot;notes&quot;/ : /generated sample/);
+    const beforeHtml = await before.text();
+    assert.match(beforeHtml, name === 'a sample' ? /Details &lt; &amp; &quot;notes&quot;/ : /generated sample/);
+    if (name !== 'a sample') assert.match(beforeHtml, /Open web results or create a Googule profile/);
     const report = (ip: string, spoofed: string) => request('/api/report', 'POST', { name, challenge: 'report' }, ip, {
       'x-googule-viewer-ip': spoofed, 'x-forwarded-for': spoofed,
     });

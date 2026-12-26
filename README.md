@@ -1,6 +1,6 @@
 # Googule
 
-Googule is a parody search engine. It accepts copied search URLs such as `https://googule.com/search?q=mishal&oq=mishal` and uses the first `q`. Each search page has a clean share link. Anyone who creates a profile receives a private edit link that can be saved and reused.
+Googule is a parody search engine. It accepts copied search URLs such as `https://googule.com/search?q=mishal&oq=mishal` and uses the first `q`. Each search page has a clean share link. For names without a profile, the page offers a link to regular web results and an option to create a profile. Anyone who creates a profile receives a private edit link that can be saved and reused.
 
 ## Local development
 
@@ -100,7 +100,7 @@ curl -fsS "$BASE/api/profile?q=MISHAL&q=ignored&oq=ignored"
 - Expect the Next.js shell and `noindex` on the browser response. Expect Open Graph HTML, the primary name and `noindex` for Slackbot. Confirm an unrecognized bot receives the shell. Repeating a public GET within 60 seconds can yield an edge hit. A browser response must never render the crawler document.
 - Create a disposable profile in the browser and verify a signed `POST` succeeds. Open and reload its private edit link, then save with a signed `PUT`. Confirm the token disappears from the address bar and that private reads carry `Cache-Control: no-store`. Try an unsigned POST and a mismatched or missing edit token. Confirm actionable errors and no profile changes.
 - Upload a photo and watch the browser's direct S3 PUT. Confirm the presigned URL rejects a different length or content type and a second PUT. Save the profile and confirm the pending photo is absent from `/api/photo` and from the Open Graph document. Use operator approval to publish it and repeat the reads.
-- Warm the profile, photo and Slackbot responses. Report the disposable name from three distinct public IP addresses with fresh Turnstile challenges. Repeat one IP first to confirm deduplication. Within 60 seconds of the third distinct report, expect the profile status `unavailable`, a photo 404 and a generic crawler preview. Repeat with a name that only has generated results. Link-preview services may keep a copy after Googule's own cache expires.
+- Warm the profile, photo and Slackbot responses. Report the disposable name from three distinct public IP addresses with fresh Turnstile challenges. Repeat one IP first to confirm deduplication. Within 60 seconds of the third distinct report, expect the profile status `unavailable`, a photo 404 and a generic crawler preview. Repeat with a name that has no profile and check that the web search link disappears. Link-preview services may keep a copy after Googule's own cache expires.
 
 ## Moderation
 

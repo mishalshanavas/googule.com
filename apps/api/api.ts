@@ -67,7 +67,9 @@ function preview(origin: string, name?: string, lookup?: Lookup) {
   const title = escapeHtml(visible ? name + ' · Googule' : 'Googule · Parody search');
   const summary = escapeHtml(lookup?.status === 'published'
     ? lookup.profile.results[0].snippet
-    : 'A fictional search page from Googule.');
+    : lookup?.status === 'missing'
+      ? 'Open web results or create a Googule profile for this name.'
+      : 'Parody search from Googule.');
   const link = escapeHtml(origin + (visible ? searchPath(name) : '/'));
   const thumbnail = lookup?.status === 'published' && lookup.hasPhoto && name
     ? '<meta property="og:image" content="' + escapeHtml(origin + '/api/photo' + searchPath(name).slice('/search'.length)) + '">'

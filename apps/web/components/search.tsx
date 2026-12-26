@@ -5,7 +5,7 @@ import { firstName, PAGE_SIZE, searchPath, type Lookup } from '../../../packages
 import { Brand, SearchBox } from './brand';
 import { Challenge } from './challenge';
 import { copyText, responseData, write } from './api';
-import { Extras, fictionalProfile, KnowledgePanel, ResultCards } from './results';
+import { Extras, KnowledgePanel, ResultCards } from './results';
 
 export function Search() {
   const [name, setName] = useState('');
@@ -51,9 +51,11 @@ export function Search() {
     } finally { setBusy(false); }
   }
 
-  const profile = lookup?.status === 'missing' ? fictionalProfile(name) : lookup?.status === 'published' ? lookup.profile : undefined;
+  const missing = lookup?.status === 'missing';
+  const profile = lookup?.status === 'published' ? lookup.profile : undefined;
   const total = profile ? Math.ceil(profile.results.length / PAGE_SIZE) : 0;
   const start = (page - 1) * PAGE_SIZE;
+  const query = searchPath(name).slice('/search'.length);
 
   function goToPage(number: number) {
     setPage(number);
@@ -68,29 +70,34 @@ export function Search() {
       {loaded && !name && <p>Enter a name to see its search page.</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {lookup?.status === 'unavailable' && <h1>This name is unavailable.</h1>}
-      {profile && <>
+      {(profile || missing) && <>
         <div className="result-heading">
           <h1 ref={heading} tabIndex={-1} className="sr-only">Search results for {name}</h1>
-          <p role="status">{lookup?.status === 'missing' ? 'Fictional results' : 'Search results'} · {start + 1}–{Math.min(start + PAGE_SIZE, profile.results.length)} of {profile.results.length}</p>
+          {profile && <p role="status">Search results · {start + 1}–{Math.min(start + PAGE_SIZE, profile.results.length)} of {profile.results.length}</p>}
           <button className="text-button" onClick={async () => setShareMessage(await copyText(share))}>Copy search link</button>
         </div>
         {shareMessage && <div className="inline-status"><p role="status">{shareMessage}</p>{shareMessage !== 'Link copied.' &&
           <input aria-label="Search link" readOnly value={share} onFocus={(event) => event.currentTarget.select()} />}</div>}
-        {lookup?.status === 'missing' && <aside className="creation-banner">
-          <span>This name has no profile yet.</span>
-          <a className="text-button" href={'/create' + searchPath(name).slice(7)}>Create a profile</a>
-        </aside>}
+        {missing && <section className="web-fallback" aria-labelledby="missing-profile">
+          <h2 id="missing-profile">No Googule profile for {name}</h2>
+          <div className="actions">
+            <a className="primary" href={'https://www.google.com/search' + query} referrerPolicy="no-referrer">Open web results</a>
+            <a className="secondary" href={'/create' + query}>Create a profile</a>
+          </div>
+        </section>}
         <div className="results-grid">
           <div className="results-column">
-            <ResultCards results={profile.results.slice(start, start + PAGE_SIZE)} start={start} />
-            {total > 1 && <nav className="pagination" aria-label="Results pages">
-              {page > 1 && <button onClick={() => goToPage(page - 1)}>Previous</button>}
-              {Array.from({ length: total }, (_, index) => index + 1).map((number) =>
-                <button key={number} aria-current={number === page ? 'page' : undefined} aria-label={'Page ' + number}
-                  onClick={() => goToPage(number)}>{number}</button>)}
-              {page < total && <button onClick={() => goToPage(page + 1)}>Next</button>}
-            </nav>}
-            <Extras />
+            {profile && <>
+              <ResultCards results={profile.results.slice(start, start + PAGE_SIZE)} start={start} />
+              {total > 1 && <nav className="pagination" aria-label="Results pages">
+                {page > 1 && <button onClick={() => goToPage(page - 1)}>Previous</button>}
+                {Array.from({ length: total }, (_, index) => index + 1).map((number) =>
+                  <button key={number} aria-current={number === page ? 'page' : undefined} aria-label={'Page ' + number}
+                    onClick={() => goToPage(number)}>{number}</button>)}
+                {page < total && <button onClick={() => goToPage(page + 1)}>Next</button>}
+              </nav>}
+              <Extras />
+            </>}
             <div className="report">
               {!reporting && <button className="text-button" onClick={() => { setMessage(''); setReporting(true); }}>Report this name</button>}
               {reporting && <>
@@ -102,7 +109,7 @@ export function Search() {
               <p role="status">{message}</p>
             </div>
           </div>
-          <KnowledgePanel panel={profile.panel} photo={lookup?.status === 'published' && lookup.hasPhoto ? '/api/photo' + searchPath(name).slice(7) : undefined} />
+          <KnowledgePanel panel={profile?.panel} photo={lookup?.status === 'published' && lookup.hasPhoto ? '/api/photo' + query : undefined} />
         </div>
       </>}
     </main>
