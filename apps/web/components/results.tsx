@@ -44,7 +44,7 @@ export function ImageGrid({ images }: { images: { title: string; url: string; th
   if (!images.length) return <p className="result-stats">No images for this name.</p>;
   return <div className="image-grid">
     {images.map((image) => <a className="image-card" key={image.thumb} href={image.url} target="_blank" rel="noopener noreferrer">
-      <img src={image.thumb} alt={image.title} />
+      <img src={image.thumb} alt={image.title} loading="lazy" referrerPolicy="no-referrer" />
       <span>{image.title}</span>
     </a>)}
   </div>;

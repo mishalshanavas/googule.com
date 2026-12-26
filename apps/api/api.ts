@@ -6,6 +6,7 @@ import { EDIT_HEADER, createToken, tokenHash, verifyToken, viewerKey, type Actio
 import { sanitizePhoto, type Photos, type MemoryPhotos } from './photos';
 import type { NameRecord, SavedProfile, Store } from './store';
 import { ApiError, nameInput, profileInput, record, uploadId, writeName } from './validation';
+import { searchWeb } from './web-search';
 
 const NO_CACHE = 'no-store';
 const PUBLIC_CACHE = 'public, max-age=0, s-maxage=60, must-revalidate, stale-if-error=0';
@@ -68,7 +69,7 @@ function preview(origin: string, name?: string, lookup?: Lookup) {
   const summary = escapeHtml(lookup?.status === 'published'
     ? lookup.profile.results[0].snippet
     : lookup?.status === 'missing'
-      ? 'Open this search to see web results on Google.'
+      ? 'Open this search to see web results on Googule.'
       : 'Parody search from Googule.');
   const link = escapeHtml(origin + (visible ? searchPath(name) : '/'));
   const thumbnail = lookup?.status === 'published' && lookup.hasPhoto && name
@@ -89,9 +90,10 @@ interface Config {
   ipSecret: string;
   verify: VerifyChallenge;
   localUploads?: MemoryPhotos;
+  webSearch?: typeof searchWeb;
 }
 
-export function buildApi({ store, photos, origin, ipSecret, verify, localUploads }: Config) {
+export function buildApi({ store, photos, origin, ipSecret, verify, localUploads, webSearch = searchWeb }: Config) {
   async function authenticate(id: string, req: Request) {
     const name = await store.nameForId(id);
     const row = name ? await store.lookup(name) : undefined;
@@ -132,7 +134,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
       const read = req.method === 'GET' || req.method === 'HEAD';
       const edit = new RegExp('^/api/(edit|profile)/(' + ID_PATTERN.source.slice(1, -1) + ')$').exec(path);
 
-      if (read && ['/api/profile', '/api/photo', '/api/preview'].includes(path)) {
+      if (read && ['/api/search', '/api/profile', '/api/photo', '/api/preview'].includes(path)) {
         const q = firstName(url.searchParams);
         let name: string;
         try { name = nameInput(q); } catch (error) {
@@ -142,8 +144,12 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         const row = blockedName(name) ? undefined : await store.lookup(name);
         const lookup = publicView(name, row);
         if (path === '/api/preview') return preview(origin, name, lookup);
+        if (path === '/api/search' && lookup.status === 'missing') {
+          const view = url.searchParams.get('view');
+          return json(await webSearch(name, view === 'images' || view === 'books' ? view : 'all'));
+        }
         // A new profile must be visible immediately after a search returned no results.
-        if (path === '/api/profile') return json(lookup, 200, {
+        if (path === '/api/profile' || path === '/api/search') return json(lookup, 200, {
           'cache-control': lookup.status === 'missing' ? NO_CACHE : PUBLIC_CACHE,
         });
         if (lookup.status !== 'published' || !lookup.hasPhoto || !row?.entry?.photo) throw new ApiError(404, 'There is no published photo for this name.');

@@ -18,7 +18,7 @@ const example = {
   panel: { title: 'A Sample', description: 'Local fictional profile.' },
 };
 
-function fixture() {
+function fixture(webSearch?: Parameters<typeof buildApi>[0]['webSearch']) {
   const store = new MemoryStore();
   const photos = new MemoryPhotos();
   const challenge = turnstile('test-secret', ['googule.com'], (async (_url, options) => {
@@ -30,7 +30,7 @@ function fixture() {
     return Response.json({ success: true, hostname: 'googule.com', action: token });
   }) as typeof fetch);
   const handle = buildApi({
-    store, photos, localUploads: photos, origin, ipSecret: 'test-secret', verify: challenge,
+    store, photos, localUploads: photos, origin, ipSecret: 'test-secret', verify: challenge, webSearch,
   });
   function request(path: string, method = 'GET', body?: object, ip = '192.0.2.1', headers: Record<string, string> = {}) {
     return handle(new Request(origin + path, {
@@ -51,6 +51,21 @@ test('names use the first decoded q and normalize whitespace and case', () => {
   assert.equal(firstName(new URLSearchParams('oq=second')), '');
   assert.equal(searchPath('  MISHAL / EXAMPLE '), '/search?q=mishal+%2F+example');
   assert.throws(() => nameInput('#id:dummy'), ApiError);
+});
+
+test('only a confirmed profile miss reaches the web search provider', async () => {
+  const calls: string[] = [];
+  const { request, create } = fixture(async (query, view) => {
+    calls.push(query);
+    return { status: 'web', view, results: [], images: [] };
+  });
+  await create();
+  assert.equal((await (await request('/api/search?q=a+sample')).json()).status, 'published');
+  assert.equal((await (await request('/api/search?q=taylor+swift')).json()).status, 'unavailable');
+  const web = await request('/api/search?q=HAI&q=other&view=books&oq=ignored');
+  assert.equal((await web.json()).view, 'books');
+  assert.equal(web.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(calls, ['hai']);
 });
 
 test('the Maple Quill demo can be published and found by name', async () => {
@@ -151,7 +166,7 @@ test('three distinct reports hide names with or without a profile and their prev
     assert.match(before.headers.get('x-robots-tag')!, /noindex/);
     const beforeHtml = await before.text();
     assert.match(beforeHtml, name === 'a sample' ? /Details &lt; &amp; &quot;notes&quot;/ : /generated sample/);
-    if (name !== 'a sample') assert.match(beforeHtml, /Open this search to see web results on Google/);
+    if (name !== 'a sample') assert.match(beforeHtml, /Open this search to see web results on Googule/);
     const report = (ip: string, spoofed: string) => request('/api/report', 'POST', { name, challenge: 'report' }, ip, {
       'x-googule-viewer-ip': spoofed, 'x-forwarded-for': spoofed,
     });

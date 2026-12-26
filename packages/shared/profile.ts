@@ -51,6 +51,15 @@ export type Lookup =
   | { status: 'published'; profile: Profile; hasPhoto: boolean }
   | { status: 'missing' | 'unavailable' };
 
+export const webViews = ['all', 'images', 'books'] as const;
+export type WebView = typeof webViews[number];
+export type SearchResponse = Lookup | {
+  status: 'web';
+  view: WebView;
+  results: Result[];
+  images: { title: string; url: string; thumb: string }[];
+};
+
 export interface EditProfile {
   id: string;
   name: string;
@@ -69,10 +78,6 @@ export function firstName(params: URLSearchParams) {
 
 export function searchPath(name: string) {
   return '/search?' + new URLSearchParams({ q: normalizeName(name) });
-}
-
-export function webSearchUrl(name: string) {
-  return 'https://www.google.com' + searchPath(name);
 }
 
 // Fixed decoration shared by every submission. The app does not read these values.
