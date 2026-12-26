@@ -2,8 +2,12 @@ import { blockedText } from '../../packages/shared/moderation';
 import type { Result, SearchResponse, WebView } from '../../packages/shared/profile';
 import { ApiError } from './validation';
 import type { Store } from './store';
+import { tokenHash } from './auth';
 
 type WebResults = Extract<SearchResponse, { status: 'web' }>;
+const cachedWeb = new Map<string, { expires: number; results: Result[] }>();
+const pendingWeb = new Map<string, Promise<Result[]>>();
+let retryAfter = 0;
 interface Page {
   key: string;
   title: string;
@@ -19,6 +23,10 @@ async function readJson<T>(url: URL, request: typeof fetch, options: RequestInit
     redirect: 'error',
     signal: AbortSignal.timeout(5500),
   });
+  if (response.status === 429 && url.hostname === 'api.tavily.com') {
+    const seconds = Number(response.headers.get('retry-after')) || 60;
+    retryAfter = Date.now() + seconds * 1000;
+  }
   if (!response.ok) throw new Error('Search provider unavailable');
   return response.json() as Promise<T>;
 }
@@ -112,6 +120,24 @@ async function tavilyResults(query: string, store: Store, request: typeof fetch)
   });
 }
 
+function getWebLinks(query: string, store: Store, request: typeof fetch) {
+  const id = tokenHash((process.env.TAVILY_API_KEY ? 'keyed:' : 'keyless:') + query);
+  const cached = cachedWeb.get(id);
+  if (cached && cached.expires > Date.now()) return Promise.resolve(cached.results);
+  if (Date.now() < retryAfter) return Promise.resolve([]);
+  const pending = pendingWeb.get(id);
+  if (pending) return pending;
+  const search = tavilyResults(query, store, request).then(results => {
+    if (results.length) {
+      if (cachedWeb.size >= 100) cachedWeb.delete(cachedWeb.keys().next().value!);
+      cachedWeb.set(id, { results, expires: Date.now() + 10 * 60 * 1000 });
+    }
+    return results;
+  }).finally(() => pendingWeb.delete(id));
+  pendingWeb.set(id, search);
+  return search;
+}
+
 function rankResults(query: string, web: Result[], references: Result[]) {
   const exact = references.filter(item => item.title.toLowerCase() === query);
   const ranked: Result[] = [];
@@ -149,12 +175,17 @@ export async function searchWeb(query: string, view: WebView, store: Store, requ
     else if (view === 'books') response.results = await books(query, request);
     else {
       const [web, ...sources] = await Promise.allSettled([
-        tavilyResults(query, store, request),
+        getWebLinks(query, store, request),
         articles('en.wikipedia.org', query, 20, request),
         articles('en.wiktionary.org', query, 3, request),
       ]);
       const references = sources.flatMap(source => source.status === 'fulfilled' ? source.value : []);
       const links = web.status === 'fulfilled' ? web.value : [];
+      if (!links.length) {
+        const extra = await books(query, request).catch(() => []);
+        const matches = extra.filter(item => item.title.toLowerCase().includes(query));
+        references.splice(2, 0, ...matches.slice(0, 3));
+      }
       response.results = rankResults(query, links, references);
       if (!response.results.length && sources.some(source => source.status === 'rejected')) {
         throw new Error('Incomplete search');

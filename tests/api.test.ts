@@ -99,18 +99,21 @@ test('Tavily uses keyless search by default, filters unsafe links and falls back
       ] });
     }
     assert.equal(token, null);
+    if (url.hostname === 'openlibrary.org') return Response.json({ docs: [] });
     return Response.json({ pages: [{ key: 'Tea', title: 'Tea' }, { key: 'tea', title: 'tea' }] });
   };
   const result = await searchWeb('hai & tea', 'all', store, request);
+  await searchWeb('hai & tea', 'all', store, request);
+  assert.deepEqual(limits, [30]);
   assert.deepEqual(result.results.map(item => item.url), ['https://example.org/tea']);
   assert.equal(result.results[0].favicon, 'https://example.org/icon.png');
   process.env.TAVILY_API_KEY = 'test-key';
   await searchWeb('hai & tea', 'all', store, request);
   assert.deepEqual(limits, [30, 1000]);
   store.rate = async () => false;
-  const fallback = await searchWeb('hai & tea', 'all', store, request);
+  const fallback = await searchWeb('another query', 'all', store, request);
   assert.equal(providers.filter(host => host === 'api.tavily.com').length, 2);
-  assert.equal(providers.filter(host => host === 'en.wikipedia.org').length, 3);
+  assert.equal(providers.filter(host => host === 'en.wikipedia.org').length, 4);
   assert.equal(fallback.results.length, 1);
 });
 
