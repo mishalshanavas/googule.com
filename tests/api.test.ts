@@ -99,10 +99,10 @@ test('Tavily uses keyless search by default, filters unsafe links and falls back
       ] });
     }
     assert.equal(token, null);
-    return Response.json({ pages: [{ key: 'Tea', title: 'Tea' }] });
+    return Response.json({ pages: [{ key: 'Tea', title: 'Tea' }, { key: 'tea', title: 'tea' }] });
   };
   const result = await searchWeb('hai & tea', 'all', store, request);
-  assert.deepEqual(result.results.map(item => item.url), ['https://example.org/tea', 'https://en.wikipedia.org/wiki/Tea', 'https://en.wiktionary.org/wiki/Tea']);
+  assert.deepEqual(result.results.map(item => item.url), ['https://example.org/tea']);
   assert.equal(result.results[0].favicon, 'https://example.org/icon.png');
   process.env.TAVILY_API_KEY = 'test-key';
   await searchWeb('hai & tea', 'all', store, request);
@@ -111,7 +111,7 @@ test('Tavily uses keyless search by default, filters unsafe links and falls back
   const fallback = await searchWeb('hai & tea', 'all', store, request);
   assert.equal(providers.filter(host => host === 'api.tavily.com').length, 2);
   assert.equal(providers.filter(host => host === 'en.wikipedia.org').length, 3);
-  assert.equal(fallback.results.length, 2);
+  assert.equal(fallback.results.length, 1);
 });
 
 test('the Maple Quill demo can be published and found by name', async () => {

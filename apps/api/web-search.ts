@@ -119,19 +119,22 @@ function rankResults(query: string, web: Result[], references: Result[]) {
   const seen = new Set<string>();
   const domains = new Set<string>();
   const meanings = /\b(?:meaning|definition|what does .+ mean)\b/i;
+  const dictionaries = /(?:^|\.)(?:oxfordlearnersdictionaries|dictionary|merriam-webster|collinsdictionary|definitions)\.(?:com|net)$/;
+  const preferred = web.filter(item => item.url && dictionaries.test(new URL(item.url).hostname));
   const titles = new Set<string>();
   let definitions = 0;
-  for (const item of [...exact, ...web, ...references]) {
+  for (const item of [...preferred, ...exact, ...web, ...references]) {
     if (!item.url || seen.has(item.url)) continue;
     seen.add(item.url);
     const host = new URL(item.url).hostname.replace(/^www\./, '');
     const title = item.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     const definition = meanings.test(item.title);
-    if (domains.has(host) || titles.has(title) || (definition && definitions >= 2)) {
+    if (titles.has(title)) continue;
+    titles.add(title);
+    if (domains.has(host) || (definition && definitions >= 2)) {
       deferred.push(item);
       continue;
     }
-    titles.add(title);
     domains.add(host);
     if (definition) definitions++;
     ranked.push(item);
@@ -152,7 +155,7 @@ export async function searchWeb(query: string, view: WebView, store: Store, requ
       ]);
       const references = sources.flatMap(source => source.status === 'fulfilled' ? source.value : []);
       const links = web.status === 'fulfilled' ? web.value : [];
-      response.results = links.length ? rankResults(query, links, references) : references;
+      response.results = rankResults(query, links, references);
       if (!response.results.length && sources.some(source => source.status === 'rejected')) {
         throw new Error('Incomplete search');
       }
