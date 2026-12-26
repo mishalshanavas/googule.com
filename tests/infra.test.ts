@@ -41,6 +41,7 @@ test('viewer separates browser and bot cache keys, normalizes first q and drops 
   assert.deepEqual(bot.output.querystring, { q: { value: '%C3%A9xample%20name' } });
   const encodedKey = viewer('/api/profile', undefined, { '%71': { value: 'First%2BName' }, q: { value: 'second' } });
   assert.deepEqual(encodedKey.output.querystring, { q: { value: 'first%2Bname' } });
+  assert.deepEqual(viewer('/api/web', undefined, { q: { value: 'Mishal' }, oq: { value: 'ignored' } }).output.querystring, { q: { value: 'mishal' } });
   assert.equal(viewer('/api/preview', 'Slackbot').output.statusCode, 404);
 });
 
@@ -95,7 +96,7 @@ test('CDK bucket and live templates use one stable bucket and no bootstrap resou
   live.resourceCountIs('AWS::Lambda::Function', 1);
   live.resourceCountIs('AWS::CloudFront::Function', 1);
   live.hasResourceProperties('AWS::Lambda::Function', {
-    Runtime: 'nodejs24.x', Architectures: ['arm64'], MemorySize: 256, Timeout: 5,
+    Runtime: 'nodejs24.x', Architectures: ['arm64'], MemorySize: 256, Timeout: 8,
     Code: { S3Bucket: Match.anyValue(), S3Key: { Ref: 'ReleaseKey' } },
   });
   live.hasResourceProperties('AWS::Logs::LogGroup', { RetentionInDays: 3 });
@@ -117,6 +118,7 @@ test('CDK bucket and live templates use one stable bucket and no bootstrap resou
       CacheBehaviors: Match.arrayWith([
         Match.objectLike({ PathPattern: '/search', TargetOriginId: 'static' }),
         Match.objectLike({ PathPattern: '/api/profile', TargetOriginId: 'api' }),
+        Match.objectLike({ PathPattern: '/api/web', TargetOriginId: 'api' }),
         Match.objectLike({ PathPattern: '/api/*', CachePolicyId: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad' }),
       ]),
     }),

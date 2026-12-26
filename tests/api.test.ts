@@ -28,7 +28,12 @@ function fixture() {
     }
     return Response.json({ success: true, hostname: 'googule.com', action: token });
   }) as typeof fetch);
-  const handle = buildApi({ store, photos, localUploads: photos, origin, ipSecret: 'test-secret', verify: challenge });
+  const handle = buildApi({
+    store, photos, localUploads: photos, origin, ipSecret: 'test-secret', verify: challenge,
+    webSearch: async (name) => ({
+      results: [{ title: name, url: 'https://example.com/' + encodeURIComponent(name), displayUrl: 'example.com/' + name, snippet: 'Live result for ' + name }],
+    }),
+  });
   function request(path: string, method = 'GET', body?: object, ip = '192.0.2.1', headers: Record<string, string> = {}) {
     return handle(new Request(origin + path, {
       method, headers: { 'content-type': 'application/json', ...headers }, body: body && JSON.stringify(body),
@@ -87,6 +92,12 @@ test('creates are atomic, edit writes conflict on old revisions and public reads
   const publicRead = await request('/api/profile?q=A%20Sample&q=ignored&oq=discard');
   assert.match(publicRead.headers.get('cache-control')!, /s-maxage=60/);
   assert.deepEqual(await publicRead.json(), { status: 'published', hasPhoto: false, profile: example });
+  const live = await request('/api/web?q=A%20Sample&q=ignored');
+  assert.match(live.headers.get('cache-control')!, /s-maxage=60/);
+  assert.deepEqual(await live.json(), {
+    results: [{ title: 'a sample', url: 'https://example.com/a%20sample', displayUrl: 'example.com/a sample', snippet: 'Live result for a sample' }],
+  });
+  assert.equal((await request('/api/web?q=Taylor+Swift')).status, 404);
 });
 
 test('validation rejects blocked and oversized profiles and malformed fields', async () => {

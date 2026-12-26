@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { firstName, ID_PATTERN, MAX_NAME_LENGTH, MAX_RESULTS, searchPath, type EditProfile, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
-import { Brand } from './brand';
+import { AppsButton, Brand, Rail } from './brand';
 import { copyText, responseData, write } from './api';
 import { Challenge } from './challenge';
 import { KnowledgePanel, ResultCards } from './results';
@@ -175,7 +175,15 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   const photo = removal ? undefined : preview || (edit?.photo === 'approved' ? '/api/photo' + searchPath(name).slice(7) : undefined);
 
   return <>
-    <header className="search-header"><Brand badge /><a className="text-button" href={name ? searchPath(name) : '/'}>{name ? 'View search page' : 'Back to search'}</a></header>
+    <Rail />
+    <header className="search-header editor-header">
+      <Brand />
+      <a className="text-button header-link" href={name ? searchPath(name) : '/'}>{name ? 'View search page' : 'Back to search'}</a>
+      <div className="search-header-actions">
+        <AppsButton />
+        <a className="signin" href="/create">Create</a>
+      </div>
+    </header>
     <main className="editor-main">
       <h1>{link ? 'Your profile is ready' : editing ? 'Edit your profile' : 'Create a profile'}</h1>
       {!loaded && <p role="status">Loading editor…</p>}

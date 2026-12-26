@@ -10,6 +10,7 @@ export interface Result {
   displayUrl: string;
   snippet: string;
   date?: string;
+  url?: string;
 }
 
 export interface Panel {

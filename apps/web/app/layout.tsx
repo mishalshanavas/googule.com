@@ -25,7 +25,29 @@ const readEditLink = `(() => {
 })();`;
 
 export default function Layout({ children }: { children: ReactNode }) {
-  return <html lang="en"><head><script dangerouslySetInnerHTML={{ __html: readEditLink }} /></head>
-    <body>{children}<footer>{FOOTER}</footer></body>
+  return <html lang="en"><head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#ffffff" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
+    <link href="https://fonts.googleapis.com/css2?family=Google+Sans:opsz,wght@17..18,400..700&display=swap" rel="stylesheet" />
+    <script dangerouslySetInnerHTML={{ __html: readEditLink }} />
+  </head>
+    <body>
+      {children}
+      <footer className="site-footer">
+        <div className="footer-country">Googule parody search</div>
+        <div className="footer-links">
+          <div className="footer-left">
+            <a href="/create">Create a profile</a>
+            <a href="/">Search</a>
+            <a href="/search">Profiles</a>
+          </div>
+          <div className="footer-right">
+            <span>{FOOTER}</span>
+          </div>
+        </div>
+      </footer>
+    </body>
   </html>;
 }

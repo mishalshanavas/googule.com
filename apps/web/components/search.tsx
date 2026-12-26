@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { firstName, PAGE_SIZE, searchPath, type Lookup } from '../../../packages/shared/profile';
-import { Brand, SearchBox } from './brand';
+import { firstName, PAGE_SIZE, searchPath, type Lookup, type Panel, type Result } from '../../../packages/shared/profile';
+import { AppsButton, Brand, Rail, SearchBox } from './brand';
 import { Challenge } from './challenge';
 import { copyText, responseData, write } from './api';
 import { Extras, KnowledgePanel, ResultCards } from './results';
@@ -11,6 +11,8 @@ export function Search() {
   const [name, setName] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [lookup, setLookup] = useState<Lookup>();
+  const [web, setWeb] = useState<{ results: Result[]; panel?: Panel; photo?: string }>();
+  const [webError, setWebError] = useState('');
   const [error, setError] = useState('');
   const [page, setPage] = useState(1);
   const [share, setShare] = useState('');
@@ -33,7 +35,14 @@ export function Search() {
     const abort = new AbortController();
     fetch('/api/profile' + searchPath(q).slice(7), { signal: abort.signal })
       .then(responseData<Lookup>)
-      .then(setLookup)
+      .then((data) => {
+        setLookup(data);
+        if (data.status !== 'missing') return;
+        return fetch('/api/web' + searchPath(q).slice(7), { signal: abort.signal })
+          .then(responseData<{ results: Result[]; panel?: Panel; photo?: string }>)
+          .then(setWeb)
+          .catch((err: Error) => { if (err.name !== 'AbortError') setWebError(err.message); });
+      })
       .catch((err: Error) => { if (err.name !== 'AbortError') setError(err.message); });
     return () => abort.abort();
   }, []);
@@ -54,6 +63,7 @@ export function Search() {
 
   const missing = lookup?.status === 'missing';
   const profile = lookup?.status === 'published' ? lookup.profile : undefined;
+  const live = missing ? web?.results : undefined;
   const total = profile ? Math.ceil(profile.results.length / PAGE_SIZE) : 0;
   const start = (page - 1) * PAGE_SIZE;
   const query = searchPath(name).slice('/search'.length);
@@ -66,28 +76,44 @@ export function Search() {
   }
 
   return <>
-    <header className="search-header results-header"><Brand badge /><SearchBox initial={name} key={name} /></header>
+    <Rail />
+    <header className="search-header">
+      <Brand />
+      <SearchBox initial={name} key={name} />
+      <div className="search-header-actions">
+        <AppsButton />
+        <a className="signin" href="/create">Create</a>
+      </div>
+    </header>
+    <nav className="search-tabs" aria-label="Search types">
+      <span className="search-tab current">All</span>
+      <a className="search-tab" href={name ? '/create' + query : '/create'}>Profiles</a>
+    </nav>
     <main className="search-main">
-      {!loaded || (name && !lookup && !error) ? <p role="status">Loading results…</p> : null}
-      {loaded && !name && <p>Enter a name to see its search page.</p>}
+      {!loaded || (name && !lookup && !error) || (missing && !web && !webError) ? <p className="result-stats" role="status">Loading results…</p> : null}
+      {loaded && !name && <p className="result-stats">Enter a name to see its search page.</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      {lookup?.status === 'unavailable' && <h1>This name is unavailable.</h1>}
-      {(profile || missing) && <>
+      {lookup?.status === 'unavailable' && <h1 className="empty-title">This name is unavailable.</h1>}
+      {(profile || (missing && (web || webError))) && <>
         <div className="result-heading">
           <h1 ref={heading} tabIndex={-1} className="sr-only">Search results for {name}</h1>
-          {profile && <p role="status">Search results · {start + 1}–{Math.min(start + PAGE_SIZE, profile.results.length)} of {profile.results.length}</p>}
+          {profile && <p className="result-stats" role="status">About {profile.results.length} result{profile.results.length === 1 ? '' : 's'}</p>}
+          {live && <p className="result-stats" role="status">About {live.length} result{live.length === 1 ? '' : 's'}</p>}
           <button className="text-button" onClick={async () => setShareMessage(await copyText(share))}>Copy search link</button>
         </div>
         {shareMessage && <div className="inline-status"><p role="status">{shareMessage}</p>{shareMessage !== 'Link copied.' &&
           <input aria-label="Search link" readOnly value={share} onFocus={(event) => event.currentTarget.select()} />}</div>}
         {missing && <section className="web-fallback" aria-labelledby="missing-profile">
-          <h2 id="missing-profile">No Googule profile for {name}</h2>
+          <h2 id="missing-profile">{live ? 'Live web results for ' + name : 'No Googule profile for ' + name}</h2>
+          <p>{live
+            ? 'No parody profile is saved for this name, so these are live web results.'
+            : webError || 'Live results could not be loaded. You can open regular web results or create a profile.'}</p>
           <div className="actions">
-            <a className="primary" href={webSearchUrl} target="_blank" rel="noopener noreferrer">
+            {!live && <a className="primary" href={webSearchUrl} target="_blank" rel="noopener noreferrer">
               Open web results<span className="sr-only"> (opens in a new tab)</span>
-            </a>
+            </a>}
             <a className="secondary" href={'/create' + query}>Create a profile</a>
-            <button className="text-button" onClick={async () => setWebLinkMessage(await copyText(webSearchUrl))}>Copy web search link</button>
+            {!live && <button className="text-button" onClick={async () => setWebLinkMessage(await copyText(webSearchUrl))}>Copy web search link</button>}
           </div>
           {webLinkMessage && <div className="inline-status">
             <p role="status">{webLinkMessage}</p>
@@ -97,14 +123,26 @@ export function Search() {
         </section>}
         <div className="results-grid">
           <div className="results-column">
+            {live && <ResultCards results={live} />}
             {profile && <>
               <ResultCards results={profile.results.slice(start, start + PAGE_SIZE)} start={start} />
               {total > 1 && <nav className="pagination" aria-label="Results pages">
-                {page > 1 && <button onClick={() => goToPage(page - 1)}>Previous</button>}
-                {Array.from({ length: total }, (_, index) => index + 1).map((number) =>
-                  <button key={number} aria-current={number === page ? 'page' : undefined} aria-label={'Page ' + number}
-                    onClick={() => goToPage(number)}>{number}</button>)}
-                {page < total && <button onClick={() => goToPage(page + 1)}>Next</button>}
+                <div className="pagination-word" aria-hidden="true">
+                  <span className="letter-blue">G</span>
+                  <span className="letter-red">o</span>
+                  <span className="letter-yellow">o</span>
+                  <span className="letter-blue">g</span>
+                  <span className="letter-green">u</span>
+                  <span className="letter-red">l</span>
+                  <span className="letter-yellow">e</span>
+                </div>
+                <div className="pagination-pages">
+                  {page > 1 && <button onClick={() => goToPage(page - 1)}>Previous</button>}
+                  {Array.from({ length: total }, (_, index) => index + 1).map((number) =>
+                    <button key={number} aria-current={number === page ? 'page' : undefined} aria-label={'Page ' + number}
+                      onClick={() => goToPage(number)}>{number}</button>)}
+                  {page < total && <button onClick={() => goToPage(page + 1)}>Next</button>}
+                </div>
               </nav>}
               <Extras />
             </>}
@@ -119,7 +157,10 @@ export function Search() {
               <p role="status">{message}</p>
             </div>
           </div>
-          <KnowledgePanel panel={profile?.panel} photo={lookup?.status === 'published' && lookup.hasPhoto ? '/api/photo' + query : undefined} />
+          <KnowledgePanel
+            panel={profile?.panel ?? web?.panel}
+            photo={lookup?.status === 'published' && lookup.hasPhoto ? '/api/photo' + query : web?.photo}
+          />
         </div>
       </>}
     </main>

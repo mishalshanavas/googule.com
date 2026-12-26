@@ -67,7 +67,7 @@ export function googuleStack(app: App, live: boolean) {
     code: lambda.Code.fromBucket(bucket, release.valueAsString),
     handler: 'index.handler',
     memorySize: 256,
-    timeout: Duration.seconds(5),
+    timeout: Duration.seconds(8),
     logGroup,
     environment: {
       SITE_BUCKET: bucket.bucketName, PROFILE_TABLE: table.tableName, PUBLIC_ORIGIN: 'https://' + domain,
@@ -181,7 +181,7 @@ export function googuleStack(app: App, live: boolean) {
           id: 'api', domainName: functionHost(functionUrl),
           connectionAttempts: 1, connectionTimeout: 3,
           originAccessControlId: apiOac.attrId,
-          customOriginConfig: { originProtocolPolicy: 'https-only', originSslProtocols: ['TLSv1.2'], originReadTimeout: 7 },
+          customOriginConfig: { originProtocolPolicy: 'https-only', originSslProtocols: ['TLSv1.2'], originReadTimeout: 10 },
         },
       ],
       defaultCacheBehavior: staticBehavior,
@@ -190,7 +190,7 @@ export function googuleStack(app: App, live: boolean) {
           ...staticBehavior, pathPattern, cachePolicyId: searchCache.cachePolicyId,
           responseHeadersPolicyId: searchSecurity.responseHeadersPolicyId,
         })),
-        ...['/api/profile', '/api/photo'].map((pathPattern) => ({
+        ...['/api/profile', '/api/photo', '/api/web'].map((pathPattern) => ({
           ...apiBehavior, pathPattern, cachePolicyId: publicApi.cachePolicyId,
         })),
         { ...apiBehavior, pathPattern: '/api/*' },
