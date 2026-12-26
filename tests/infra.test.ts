@@ -76,6 +76,21 @@ test('CDK bucket and live templates use one stable bucket and no bootstrap resou
     assert.doesNotMatch(json, /cdk-bootstrap|BootstrapVersion|hnb659fds|AWS::SSM::Parameter::Value/);
   }
   assert.deepEqual(Object.keys(bucket.findResources('AWS::S3::Bucket')), Object.keys(live.findResources('AWS::S3::Bucket')));
+  for (const template of [bucket, live]) {
+    template.hasResourceProperties('AWS::IAM::OIDCProvider', {
+      Url: 'https://token.actions.githubusercontent.com', ClientIdList: ['sts.amazonaws.com'],
+    });
+    template.hasResourceProperties('AWS::IAM::Role', {
+      AssumeRolePolicyDocument: { Statement: [Match.objectLike({
+        Action: 'sts:AssumeRoleWithWebIdentity',
+        Condition: { StringEquals: {
+          'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
+          'token.actions.githubusercontent.com:sub': 'repo:mishalshanavas@70484516/googule.com@1512400335:ref:refs/heads/main',
+        } },
+      })] },
+    });
+  }
+  assert.doesNotMatch(JSON.stringify(bucket.toJSON()), /cloudformation:UpdateStack|cloudfront:CreateInvalidation/);
   bucket.resourceCountIs('AWS::Lambda::Function', 0);
   live.resourceCountIs('AWS::Lambda::Function', 1);
   live.resourceCountIs('AWS::CloudFront::Function', 1);

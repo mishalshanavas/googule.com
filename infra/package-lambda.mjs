@@ -29,7 +29,20 @@ await build({
   target: 'node24',
   external: ['sharp'],
 });
-execFileSync('python3', ['-m', 'zipfile', '-c', '../googule-lambda-arm64.zip', 'index.cjs', 'node_modules'], {
+// Stable entry order and timestamps keep the same release key for an unchanged Lambda.
+execFileSync('python3', ['-c', `
+from pathlib import Path
+from stat import S_IFREG
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+with ZipFile('../googule-lambda-arm64.zip', 'w') as archive:
+    for path in [Path('index.cjs'), *sorted(Path('node_modules').rglob('*'))]:
+        if not path.is_file() or path.is_symlink() or path.name == '.package-lock.json':
+            continue
+        entry = ZipInfo(path.as_posix())
+        entry.external_attr = (S_IFREG | 0o644) << 16
+        archive.writestr(entry, path.read_bytes(), compress_type=ZIP_DEFLATED)
+`], {
   cwd: directory,
   stdio: 'inherit',
 });

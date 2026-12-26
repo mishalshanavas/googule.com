@@ -27,6 +27,7 @@ export function googuleStack(app: App, live: boolean) {
     }],
   });
   new CfnOutput(stack, 'SiteBucketName', { value: bucket.bucketName });
+  const deployRole = githubDeploymentRole(stack);
   if (!live) return stack;
 
   const release = new CfnParameter(stack, 'ReleaseKey', {
@@ -203,6 +204,30 @@ export function googuleStack(app: App, live: boolean) {
     service: 'cloudfront', region: '', resource: 'distribution', resourceName: distribution.ref,
     arnFormat: ArnFormat.SLASH_RESOURCE_NAME,
   });
+  deployRole.addToPolicy(new iam.PolicyStatement({
+    actions: ['s3:ListBucket'],
+    resources: [bucket.bucketArn],
+    conditions: { StringLike: { 's3:prefix': ['static/', 'static/*'] } },
+  }));
+  deployRole.addToPolicy(new iam.PolicyStatement({
+    actions: ['s3:GetObject', 's3:PutObject'],
+    resources: [bucket.arnForObjects('static/*'), bucket.arnForObjects('releases/*')],
+  }));
+  deployRole.addToPolicy(new iam.PolicyStatement({
+    actions: ['cloudformation:UpdateStack'],
+    resources: [deploymentStackArn(stack)],
+  }));
+  deployRole.addToPolicy(new iam.PolicyStatement({
+    actions: [
+      'lambda:GetFunction', 'lambda:GetFunctionCodeSigningConfig', 'lambda:GetFunctionRecursionConfig',
+      'lambda:GetFunctionScalingConfig', 'lambda:GetRuntimeManagementConfig', 'lambda:UpdateFunctionCode',
+    ],
+    resources: [api.functionArn],
+  }));
+  deployRole.addToPolicy(new iam.PolicyStatement({
+    actions: ['cloudfront:CreateInvalidation', 'cloudfront:GetInvalidation'],
+    resources: [distributionArn],
+  }));
   bucket.addToResourcePolicy(new iam.PolicyStatement({
     principals: [new iam.ServicePrincipal('cloudfront.amazonaws.com')],
     actions: ['s3:GetObject'],
@@ -236,4 +261,34 @@ export function googuleStack(app: App, live: boolean) {
 
 function functionHost(url: lambda.CfnUrl) {
   return Fn.select(2, Fn.split('/', url.attrFunctionUrl));
+}
+
+function deploymentStackArn(stack: Stack) {
+  return stack.formatArn({
+    service: 'cloudformation', resource: 'stack', resourceName: stack.stackName + '/*',
+    arnFormat: ArnFormat.SLASH_RESOURCE_NAME,
+  });
+}
+
+function githubDeploymentRole(stack: Stack) {
+  const issuer = 'token.actions.githubusercontent.com';
+  const provider = new iam.CfnOIDCProvider(stack, 'GitHubOidc', {
+    url: 'https://' + issuer,
+    clientIdList: ['sts.amazonaws.com'],
+  });
+  const role = new iam.Role(stack, 'GitHubDeploy', {
+    assumedBy: new iam.FederatedPrincipal(provider.ref, {
+      StringEquals: {
+        [issuer + ':aud']: 'sts.amazonaws.com',
+        // GitHub includes immutable owner and repository IDs for this repository.
+        [issuer + ':sub']: 'repo:mishalshanavas@70484516/googule.com@1512400335:ref:refs/heads/main',
+      },
+    }, 'sts:AssumeRoleWithWebIdentity'),
+  });
+  role.addToPolicy(new iam.PolicyStatement({
+    actions: ['cloudformation:DescribeStacks', 'cloudformation:DescribeStackEvents'],
+    resources: [deploymentStackArn(stack)],
+  }));
+  new CfnOutput(stack, 'GitHubDeployRoleArn', { value: role.roleArn });
+  return role;
 }

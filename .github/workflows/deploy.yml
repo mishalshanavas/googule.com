@@ -1,0 +1,78 @@
+name: Googule CI and deploy
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - name: Synthesize both AWS phases
+        run: |
+          npm run cdk -- synth -c phase=bucket --strict --quiet -o cdk.out-bucket
+          npm run cdk -- synth -c phase=live --strict --quiet -o cdk.out-live
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ROLE_ARN != ''
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: googule-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${{ vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
+      AWS_REGION: us-east-1
+      AWS_PAGER: ''
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - if: env.NEXT_PUBLIC_TURNSTILE_SITE_KEY != ''
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Build production artifacts
+        if: env.NEXT_PUBLIC_TURNSTILE_SITE_KEY != ''
+        run: |
+          npm ci
+          npm run build
+          npm run package:lambda
+          python3 -m zipfile -t dist/googule-lambda-arm64.zip
+      - name: Authenticate to AWS
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+          role-session-name: googule-${{ github.run_id }}
+      - name: Deploy the current main revision
+        run: |
+          main_sha=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [[ "$GITHUB_SHA" != "$main_sha" ]]; then
+            printf 'Skipped deploy because main is now %s.\n' "$main_sha" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          bash infra/publish.sh

@@ -21,7 +21,7 @@ A local report uses the connection address. The API tests supply distinct verifi
 
 Use AWS CLI credentials for the intended account in `us-east-1`, Node.js 24 and Python 3. Create a free Turnstile widget for `googule.com` and `www.googule.com`. Have its site key, secret key and a budget recipient email available. Use the existing authoritative DNS account. The CDK stack has no bootstrap assets and uses the CLI's credentials directly. [AWS CDK deploy](https://docs.aws.amazon.com/cdk/v2/guide/ref-cli-cmd-deploy.html) · [Turnstile plans](https://developers.cloudflare.com/turnstile/plans/)
 
-**Pass 1** creates the private bucket and its policy.
+**Pass 1** creates the private bucket, its policy, and the GitHub Actions identity for the deployment workflow.
 
 ```sh
 aws sts get-caller-identity
@@ -60,6 +60,21 @@ npm run cdk -- deploy -c phase=live \
 ```
 
 Generate the IP secret once with `openssl rand -hex 32`. After pass 2, use `phase=live` for every update. Omit unchanged parameter values on later CDK deploys to reuse the existing settings.
+
+### Deploy on push
+
+GitHub Actions verifies pull requests and pushes to `main`. Once the first live deployment is complete, pushes to `main` publish the static export and Lambda release, invalidate CloudFront, and smoke-test the public site. A workflow run while the stack is still in the bucket phase verifies AWS sign-in and reports the pending live deployment.
+
+Set two GitHub repository variables. Take `AWS_DEPLOY_ROLE_ARN` from the `GitHubDeployRoleArn` stack output and use the public site key from the same Turnstile widget for `NEXT_PUBLIC_TURNSTILE_SITE_KEY`. The workflow uses GitHub OIDC for temporary AWS credentials, with trust scoped to this repository's immutable ID and `main`. The Turnstile secret and IP hash secret remain AWS stack parameters. [GitHub OIDC](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims)
+
+```sh
+role_arn=$(aws cloudformation describe-stacks --stack-name Googule --region us-east-1 \
+  --query "Stacks[0].Outputs[?OutputKey=='GitHubDeployRoleArn'].OutputValue | [0]" --output text)
+gh variable set AWS_DEPLOY_ROLE_ARN --body "$role_arn"
+gh variable set NEXT_PUBLIC_TURNSTILE_SITE_KEY --body "$NEXT_PUBLIC_TURNSTILE_SITE_KEY"
+```
+
+For infrastructure changes, run the live CDK deployment with operator credentials. The push workflow reuses the deployed CloudFormation template and updates its release parameter. Start the workflow manually from GitHub Actions to redeploy the current `main` revision.
 
 ### Domain and TLS
 
