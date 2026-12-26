@@ -49,7 +49,7 @@ async function handle(req: IncomingMessage) {
   if (!read && method !== 'POST' && method !== 'PUT') return new Response(null, { status: 405 });
   const init: RequestInit & { duplex?: 'half' } = { method, headers };
   if (!read) {
-    const hash = headers.get('x-amz-content-sha256');
+    const hash = headers.get('x-googule-content-sha256');
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of req) {

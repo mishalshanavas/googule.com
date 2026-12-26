@@ -3,7 +3,6 @@ import { isIP } from 'node:net';
 import { ApiError } from './validation';
 
 export const EDIT_HEADER = 'x-googule-edit-token';
-export const VIEWER_HEADER = 'x-googule-viewer-ip';
 
 export function createToken() {
   return randomBytes(32).toString('base64url');

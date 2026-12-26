@@ -5,7 +5,7 @@ export async function write<T>(path: string, body: object, method = 'POST', toke
   const response = await fetch(path, {
     method, body: data, cache: 'no-store', referrerPolicy: 'no-referrer',
     headers: {
-      'content-type': 'application/json', 'x-amz-content-sha256': hash,
+      'content-type': 'application/json', 'x-googule-content-sha256': hash,
       ...(token ? { 'x-googule-edit-token': token } : {}),
     },
   });
