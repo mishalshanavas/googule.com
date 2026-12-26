@@ -28,8 +28,9 @@ export class DynamoStore implements Store {
       await this.db.send(new TransactWriteCommand({ TransactItems: [
         { Update: {
           TableName: this.table, Key: { pk: name },
-          ConditionExpression: 'attribute_not_exists(entry) AND (attribute_not_exists(hidden) OR hidden = :false)',
+          ConditionExpression: 'attribute_not_exists(entry) AND (attribute_not_exists(#hidden) OR #hidden = :false)',
           UpdateExpression: 'SET entry = :entry',
+          ExpressionAttributeNames: { '#hidden': 'hidden' },
           ExpressionAttributeValues: { ':entry': entry, ':false': false },
         } },
         { Put: { TableName: this.table, Item: { pk: '#id:' + entry.id, name }, ConditionExpression: 'attribute_not_exists(pk)' } },
@@ -46,8 +47,9 @@ export class DynamoStore implements Store {
     try {
       await this.db.send(new UpdateCommand({
         TableName: this.table, Key: { pk: name },
-        ConditionExpression: 'entry.revision = :revision AND (attribute_not_exists(hidden) OR hidden = :false)',
+        ConditionExpression: 'entry.revision = :revision AND (attribute_not_exists(#hidden) OR #hidden = :false)',
         UpdateExpression: 'SET entry = :entry',
+        ExpressionAttributeNames: { '#hidden': 'hidden' },
         ExpressionAttributeValues: { ':revision': previous.revision, ':entry': next, ':false': false },
       }));
       return true;
@@ -85,10 +87,11 @@ export class DynamoStore implements Store {
           { Put: { TableName: this.table, Item: { pk }, ConditionExpression: 'attribute_not_exists(pk)' } },
           { Update: {
             TableName: this.table, Key: { pk: name },
-            ConditionExpression: '(attribute_not_exists(hidden) OR hidden = :false) AND ' +
+            ConditionExpression: '(attribute_not_exists(#hidden) OR #hidden = :false) AND ' +
               (row?.reports === undefined ? 'attribute_not_exists(reports)' : 'reports = :count') + ' AND ' +
               (row?.reportEpoch === undefined ? 'attribute_not_exists(reportEpoch)' : 'reportEpoch = :epoch'),
-            UpdateExpression: 'SET reports = :next, hidden = :hidden',
+            UpdateExpression: 'SET reports = :next, #hidden = :hidden',
+            ExpressionAttributeNames: { '#hidden': 'hidden' },
             ExpressionAttributeValues: {
               ':false': false, ':next': count + 1, ':hidden': count + 1 >= 3,
               ...(row?.reports !== undefined ? { ':count': count } : {}),
