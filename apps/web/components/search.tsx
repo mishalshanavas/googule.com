@@ -15,6 +15,7 @@ export function Search() {
   const [page, setPage] = useState(1);
   const [share, setShare] = useState('');
   const [shareMessage, setShareMessage] = useState('');
+  const [webLinkMessage, setWebLinkMessage] = useState('');
   const [reporting, setReporting] = useState(false);
   const [challenge, setChallenge] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -56,6 +57,7 @@ export function Search() {
   const total = profile ? Math.ceil(profile.results.length / PAGE_SIZE) : 0;
   const start = (page - 1) * PAGE_SIZE;
   const query = searchPath(name).slice('/search'.length);
+  const webSearchUrl = 'https://www.google.com/search' + query;
 
   function goToPage(number: number) {
     setPage(number);
@@ -81,9 +83,17 @@ export function Search() {
         {missing && <section className="web-fallback" aria-labelledby="missing-profile">
           <h2 id="missing-profile">No Googule profile for {name}</h2>
           <div className="actions">
-            <a className="primary" href={'https://www.google.com/search' + query} referrerPolicy="no-referrer">Open web results</a>
+            <a className="primary" href={webSearchUrl} target="_blank" rel="noopener noreferrer">
+              Open web results<span className="sr-only"> (opens in a new tab)</span>
+            </a>
             <a className="secondary" href={'/create' + query}>Create a profile</a>
+            <button className="text-button" onClick={async () => setWebLinkMessage(await copyText(webSearchUrl))}>Copy web search link</button>
           </div>
+          {webLinkMessage && <div className="inline-status">
+            <p role="status">{webLinkMessage}</p>
+            {webLinkMessage !== 'Link copied.' &&
+              <input aria-label="Web search link" value={webSearchUrl} readOnly onFocus={(event) => event.currentTarget.select()} />}
+          </div>}
         </section>}
         <div className="results-grid">
           <div className="results-column">
