@@ -287,10 +287,11 @@ export function Search({ demoPhoto }: {
       {startingDebate && <p>Enter <code>set:yes</code> or <code>set:no</code> followed by the topic you want to debate.</p>}
       {lookup?.status === 'debate-inactive' && <h1 className="empty-title">This debate is no longer active.</h1>}
       {error && <p className="error" role="alert">{error}</p>}
-      {(error || lookup?.status === 'missing') && <div className="actions">
+      {!error && lookup?.status === 'missing' && <h1 className="empty-title">No results</h1>}
+      {error && <div className="actions">
         <button className="secondary" onClick={() => location.reload()}>Retry search</button>
-        {name && !directLink && <a className="overview-ask" rel="noreferrer"
-          href={'https://www.google.com/search?' + new URLSearchParams({ q: name })}>Search Google for “{name}”</a>}
+        {name && !directLink && <a className="secondary" rel="noreferrer"
+          href={'https://www.google.com/search?' + new URLSearchParams({ q: name })}>Search Google</a>}
       </div>}
       {lookup?.status === 'unavailable' && <h1 className="empty-title">This search is unavailable.</h1>}
       {(profile || web) && <>

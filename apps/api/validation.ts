@@ -1,4 +1,4 @@
-import { ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PROFILE_BYTES, MAX_RESULTS, isResultCategory, normalizeName, phraseKey, type Profile } from '../../packages/shared/profile';
+import { DISPLAY_URL_PATTERN, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PROFILE_BYTES, MAX_RESULTS, isResultCategory, normalizeName, phraseKey, type Profile } from '../../packages/shared/profile';
 import { blockedName, blockedText } from '../../packages/shared/moderation';
 
 export class ApiError extends Error {
@@ -52,7 +52,7 @@ function field(value: unknown, label: string, limit: number, allowLineBreaks = f
 
 function displayUrl(value: unknown, label: string) {
   const clean = field(value, label, 180);
-  if (!/^(?:https?:\/\/)?[^\s/@?#<>]+\.[^\s/@?#<>.]+(?:[/?#][^\s<>]*)?$/iu.test(clean)) {
+  if (!DISPLAY_URL_PATTERN.test(clean)) {
     invalid(label + ' must be a domain or web address, such as digest.example/profile.');
   }
   try {

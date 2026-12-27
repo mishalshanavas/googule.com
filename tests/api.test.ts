@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import sharp from 'sharp';
 import { S3Client } from '@aws-sdk/client-s3';
-import { firstName, normalizeName, profilePath, searchPath } from '../packages/shared/profile';
+import { firstName, formatSearchTags, normalizeName, profilePath, searchPath, searchTags } from '../packages/shared/profile';
 import { demoProfiles } from '../packages/shared/demo-profiles';
 import { BLOCKLIST_VERSION, blockedName, blockedText } from '../packages/shared/moderation';
 import { buildApi } from '../apps/api/api';
@@ -16,6 +16,8 @@ import { searchWeb } from '../apps/api/web-search';
 import { openAIDebates } from '../apps/api/debate-ai';
 import { DynamoStore } from '../apps/api/dynamo';
 import { ApiError, nameInput } from '../apps/api/validation';
+import { draftPhotos, publicAddress } from '../apps/api/draft-photos';
+import { draftInput } from '../apps/api/profile-draft';
 
 const origin = 'https://googule.com';
 const example = {
@@ -108,6 +110,37 @@ test('a failed web provider falls back to linked reference articles', async () =
   const results = await searchWeb('structured discussion', new MemoryStore(), request);
   assert.deepEqual(results.map(result => result.url), ['https://en.wikipedia.org/wiki/Debate']);
   assert.deepEqual(calls.sort(), ['api.tavily.com', 'en.wikipedia.org', 'en.wiktionary.org']);
+});
+
+test('empty web and reference searches use cited links only, and cache the fallback', async t => {
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = 'test-key';
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previous;
+  });
+  const store = new MemoryStore();
+  let calls = 0;
+  const search = () => searchWeb('unlisted portfolio', store, async input => {
+    const url = new URL(String(input));
+    if (url.hostname === 'api.tavily.com') return Response.json({ results: [] });
+    if (url.hostname !== 'api.openai.com') return Response.json({ pages: [] });
+    calls++;
+    const text = 'A portfolio of type designs.';
+    return Response.json({ status: 'completed', output: [
+      { type: 'web_search_call', status: 'completed' },
+      { type: 'message', content: [{ type: 'output_text', text, annotations: [
+        { type: 'url_citation', url: 'https://type.example/', title: 'Type studio', start_index: text.length },
+        { type: 'url_citation', url: 'javascript:alert(1)', title: 'Invalid' },
+      ] }] },
+    ] });
+  });
+  const results = await search();
+  assert.equal(results.length, 1);
+  assert.equal(results[0].url, 'https://type.example/');
+  assert.equal(results[0].snippet, 'A portfolio of type designs.');
+  assert.deepEqual(await search(), results);
+  assert.equal(calls, 1);
 });
 
 test('a miss can use linked dictionary title suggestions for a near spelling', async () => {
@@ -416,6 +449,19 @@ test('natural questions and keywords resolve to one search without swallowing ne
   }
   assert.equal((await create('Hot dogs are sandwiches')).status, 409);
   assert.equal((await create('Is a hot dog not a sandwich?')).status, 201);
+});
+
+test('search tags deduplicate the main name and resolve quoted phrases and handles to one profile', async () => {
+  const { create, request } = fixture();
+  const name = 'Mishal Shanavas';
+  const aliases = searchTags('mishal michu, MISHAL mishalshanavas "mishal shanavas" "michu dev"', name);
+  assert.deepEqual(aliases, ['mishal', 'michu', 'mishalshanavas', 'michu dev']);
+  assert.deepEqual(searchTags(formatSearchTags(aliases), name), aliases);
+  assert.equal((await create(name, { aliases })).status, 201);
+  for (const q of [...aliases, name, '"mishal shanavas"', '"michu dev"']) {
+    const response = await request('/api' + searchPath(q));
+    assert.deepEqual(await response.json(), { status: 'published', profile: example, hasPhoto: false });
+  }
 });
 
 test('alternate phrases are private, editable and reserved atomically with the search', async () => {
@@ -766,6 +812,42 @@ test('drafts require verification, accept public links and never publish without
   assert.equal((await draft(url)).status, 200);
   assert.equal(calls, 1);
   assert.equal((await (await request('/api/profile?q=june+lake')).json()).status, 'missing');
+});
+
+test('draft photos prefer portraits, fall back to page previews and isolate failed sources', async () => {
+  const image = await sharp({ create: { width: 900, height: 600, channels: 3, background: 'blue' } }).jpeg().toBuffer();
+  const source = 'https://portfolio.example/work/';
+  const photos = await draftPhotos([source, 'https://offline.example', 'https://portfolio.example/copy.jpg'], async url => {
+    if (url.href === source) return { url, type: 'text/html', body: Buffer.from(
+      '<meta property="og:image" content="/cover.jpg"><img alt="Portrait" src="portrait.jpg">') };
+    if (url.pathname === '/cover.jpg' || url.pathname === '/copy.jpg') return { url, type: 'image/jpeg', body: image };
+    throw new Error('Unavailable');
+  });
+  assert.equal(photos.length, 1);
+  assert.equal(photos[0].source, 'portfolio.example');
+  const meta = await sharp(Buffer.from(photos[0].base64, 'base64')).metadata();
+  assert.equal(meta.format, 'webp');
+  assert.equal(meta.width, 500);
+  for (const address of ['127.0.0.1', '10.0.0.1', '169.254.169.254', '::1', '::ffff:192.168.1.1']) {
+    assert.equal(publicAddress(address), false);
+  }
+  const input = draftInput('June Lake', 'June writes books about the sea. https://portfolio.example/portrait.jpg');
+  assert.deepEqual(input.domains, []);
+  assert.equal(input.source, 'June writes books about the sea.');
+  assert.equal(input.links.length, 1);
+});
+
+test('agent publishing appends only the selected playful results once', async () => {
+  const { request, store } = fixture();
+  const { pass } = await (await request('/api/agent/grant', 'POST', { challenge: 'create' })).json();
+  const submit = (fun: string[]) => request('/api/agent/profiles', 'POST',
+    { name: 'June Lake', ...example, fun }, undefined, { 'x-googule-agent': pass });
+  assert.equal((await submit(['unknown'])).status, 400);
+  assert.equal((await submit(['spoon', 'plane', 'spoon'])).status, 201);
+  const results = (await store.lookup('june lake'))!.entry!.profile.results;
+  assert.equal(results.length, 3);
+  assert.match(results[1].title, /spoon race/);
+  assert.match(results[2].title, /Paper plane/);
 });
 
 test('agent import validates profile content without AI and strips untrusted fields', async () => {

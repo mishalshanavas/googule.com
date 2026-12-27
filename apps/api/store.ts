@@ -74,6 +74,11 @@ export function phraseKeys(name: string, entry: SavedProfile) {
 export async function resolveSearch(store: Store, query: string, discover = true) {
   const exact = await store.lookup(query);
   if (exact?.entry || exact?.hidden) return { name: query, row: exact };
+  const quoted = /^"([^"]+)"$/u.exec(query);
+  if (quoted) {
+    const phrase = quoted[1].trim();
+    if (phrase) return resolveSearch(store, phrase, discover);
+  }
   const key = phraseKey(query);
   if (!key) return { name: query, row: exact };
   const normalized = key === query ? exact : await store.lookup(key);

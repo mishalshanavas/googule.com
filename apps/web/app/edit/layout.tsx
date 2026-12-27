@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Geist } from 'next/font/google';
-import '../dashboard.built.css';
+import '../editor.css';
 
 const geist = Geist({ subsets: ['latin'], variable: '--font-geist' });
 

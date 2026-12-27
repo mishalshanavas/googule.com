@@ -1,4 +1,4 @@
-import { spoonRace } from '../../packages/shared/profile-draft';
+import { playfulResults } from '../../packages/shared/profile-draft';
 import { draftInput, generateDraft, parseDraft } from './profile-draft';
 import { randomUUID } from 'node:crypto';
 import { requestLimit, ID_PATTERN, MAX_UPLOAD_BYTES, firstName, profilePath, searchPath, type EditProfile, type Lookup } from '../../packages/shared/profile';
@@ -407,8 +407,17 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
           if (!await store.rate('agent:' + id, Math.ceil(now() / 1000) + 1800, 10)) {
             throw new ApiError(429, 'Too many attempts. Copy a fresh agent prompt.');
           }
-          if (body.fun === true) {
-            profile.results.push(spoonRace(String(body.name)));
+          if (body.fun === true || Array.isArray(body.fun)) {
+            const options = playfulResults(String(body.name));
+            const selected = body.fun === true ? ['spoon'] : body.fun;
+            if (selected.length > options.length || selected.some(id => !options.some(option => option.id === id))) {
+              throw new ApiError(400, 'Choose a valid playful result.');
+            }
+            for (const { id, result } of options) {
+              if (selected.includes(id) && !profile.results.some(item => item.displayUrl === result.displayUrl)) {
+                profile.results.push(result);
+              }
+            }
             profileInput(profile);
           }
         } else await gate(body, verifiedIp, 'create');
@@ -418,7 +427,8 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         // An ambiguous transport failure may have committed the write. Keep the file in that case.
         if (!await store.create(name, entry)) {
           await cleanup(photo?.key);
-          throw new ApiError(409, 'This name or topic is already taken. Try a more specific name.');
+          throw new ApiError(409, aliases.length ? 'This name or a search tag is already taken. Try a more specific phrase.'
+            : 'This name or topic is already taken. Try a more specific name.');
         }
         return json({ id, editLink: origin + '/edit/' + id + '#token=' + token,
           ...(agent ? { publicLink: origin + profilePath(name), photo: photo?.state } : {}) }, 201);
@@ -436,7 +446,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         if (body.removePhoto === true && !photo) delete next.photo;
         if (!await store.update(name, entry, next)) {
           await cleanup(photo?.key);
-          throw new ApiError(409, 'This profile changed or a name is taken. Reload the editor and try again.');
+          throw new ApiError(409, 'This profile changed or a search tag is taken. Check your tags or reload the editor.');
         }
         if (entry.photo?.key !== next.photo?.key) await cleanup(entry.photo?.key);
         return json({ revision: next.revision, photo: next.photo?.state });

@@ -1,13 +1,14 @@
 'use client';
 
 import { useState } from 'react';
-import { Check, Copy, LockKeyhole, Terminal } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Check, Copy } from 'lucide-react';
 import { publishPrompt } from '../../../packages/shared/profile-draft';
 import { write } from './api';
 import { Challenge } from './challenge';
 
-export function AgentPublisher({ name, source, fun }: { name: string; source: string; fun: boolean }) {
+export function AgentPublisher({ name, aliases, source, fun, disabled, onBusy }: {
+  name: string; aliases: string[]; source: string; fun: string[]; disabled: boolean; onBusy: (busy: boolean) => void;
+}) {
   const [challenge, setChallenge] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [grant, setGrant] = useState<{ pass: string; expiresAt: number }>();
@@ -15,10 +16,12 @@ export function AgentPublisher({ name, source, fun }: { name: string; source: st
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [manual, setManual] = useState('');
-  const signature = JSON.stringify([name, source, fun]);
+  const signature = JSON.stringify([name, aliases, source, fun]);
+  const validGrant = grant && grant.expiresAt > Date.now() + 60000;
 
   async function copy() {
     setBusy(true);
+    onBusy(true);
     setError('');
     setCopied('');
     setManual('');
@@ -33,43 +36,29 @@ export function AgentPublisher({ name, source, fun }: { name: string; source: st
           setAttempt(value => value + 1);
         }
       }
-      const prompt = publishPrompt(location.origin, current.pass, name, source, fun);
+      const prompt = publishPrompt(location.origin, current.pass, name, source, fun, aliases);
       try {
         await navigator.clipboard.writeText(prompt);
         setCopied(signature);
       } catch {
         setManual(prompt);
+        setCopied(signature);
       }
     } catch (failure) { setError((failure as Error).message); }
-    finally { setBusy(false); }
+    finally { setBusy(false); onBusy(false); }
   }
 
-  return <div className="agent-publisher">
-    <Challenge key={attempt} action="create" onToken={setChallenge} />
-    <div className="agent-actions">
-      <Button type="button" onClick={copy} disabled={busy || (!challenge && !grant)}>
-        {copied === signature ? <Check /> : <Copy />}{busy ? 'Preparing…' : copied === signature ? 'Prompt copied' : 'Copy agent prompt'}
-      </Button>
-      {grant && <button type="button" onClick={() => { setGrant(undefined); setCopied(''); setManual(''); }}>New pass</button>}
+  return <>
+    <p>Share the prompt with a trusted agent. It can publish one profile within 30 minutes. Review the draft in chat and save the private edit link.</p>
+    {!validGrant && <Challenge key={attempt} action="create" onToken={setChallenge} />}
+    <div className="editor-actions">
+      <button type="button" className="solid" onClick={copy} disabled={disabled || busy || (!challenge && !validGrant)}>
+        {copied === signature && !manual ? <Check size={16}/> : <Copy size={16}/>}
+        {busy ? 'Preparing…' : copied === signature && !manual ? 'Prompt copied' : 'Copy agent prompt'}
+      </button>
+      {validGrant && <button type="button" disabled={busy} onClick={() => { setGrant(undefined); setCopied(''); setManual(''); }}>New pass</button>}
     </div>
-    <p className="pass-note"><LockKeyhole size={14}/>Share only with a trusted agent. The prompt can publish one profile within 30 minutes.</p>
-    {copied === signature && <p role="status">Paste into your agent. It will ask you to approve the profile and photo before publishing.</p>}
-    {manual && <textarea aria-label="Private agent prompt" readOnly onFocus={e => e.currentTarget.select()} value={manual} />}
+    {manual && copied === signature && <textarea aria-label="Private agent prompt" rows={6} readOnly onFocus={e => e.currentTarget.select()} value={manual} />}
     {error && <p role="alert">{error}</p>}
-  </div>;
-}
-
-export function AgentGuide() {
-  return <aside className="agent-guide">
-    <h2>How it works</h2>
-    <ol>
-      <li><strong>Copy the prompt</strong><p>Add a public link or a short bio, or share it with your agent later.</p></li>
-      <li><strong>Send it to your agent</strong><p>Use an agent with web and HTTP access. Attach a profile photo if you like.</p></li>
-      <li><strong>Review and publish</strong><p>Check the draft in your chat. Save the private edit link your agent returns.</p></li>
-    </ol>
-    <details><summary><Terminal size={15}/>Publishing API</summary>
-      <code>POST /api/agent/profiles</code>
-      <p>The prompt includes the request format and a one-use pass. Photos are reviewed before they appear publicly.</p>
-    </details>
-  </aside>;
+  </>;
 }

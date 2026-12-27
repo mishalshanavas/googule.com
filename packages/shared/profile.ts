@@ -4,6 +4,7 @@ export const MAX_PROFILE_BYTES = 12 * 1024;
 export const MAX_UPLOAD_BYTES = 200_000;
 export const MAX_NAME_LENGTH = 80;
 export const MAX_ALIASES = 5;
+export const DISPLAY_URL_PATTERN = /^(?:https?:\/\/)?[^\s/@?#<>]+\.[^\s/@?#<>.]+(?:[/?#][^\s<>]*)?$/iu;
 export const ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 export const RESULT_CATEGORIES = {
@@ -65,6 +66,23 @@ export interface EditProfile {
 
 export function normalizeName(name: string) {
   return name.toLowerCase().trim().replace(/\s+/gu, ' ');
+}
+
+export function searchTags(text: string, name: string) {
+  const seen = new Set([phraseKey(name)]);
+  const tags: string[] = [];
+  for (const match of text.matchAll(/"([^"]*)"|[^\s,"]+/gu)) {
+    const tag = normalizeName(match[1] ?? match[0]);
+    const key = phraseKey(tag);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    tags.push(tag);
+  }
+  return tags;
+}
+
+export function formatSearchTags(tags: string[]) {
+  return tags.map(tag => /[\s,]/u.test(tag) ? '"' + tag + '"' : tag).join(' ');
 }
 
 // Keep word order and negation. Only simplify common question forms, articles and plurals.

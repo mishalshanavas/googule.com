@@ -1,24 +1,16 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { firstName, ID_PATTERN, MAX_NAME_LENGTH, MAX_RESULTS, PAGE_SIZE, RESULT_CATEGORIES, normalizeName, profilePath, searchPath, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
+import { DISPLAY_URL_PATTERN, firstName, formatSearchTags, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_RESULTS, RESULT_CATEGORIES, normalizeName, profilePath, searchPath, searchTags, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
 import { copyText, responseData, write } from './api';
 import { Challenge } from './challenge';
 import { KnowledgePanel, ResultCards } from './results';
-import { Badge } from '@/components/ui/badge';
-import { Button, buttonVariants } from '@/components/ui/button';
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { ArrowDown, ArrowUp, ArrowLeft, ChevronRight, List, Bot, Sparkles, PenLine, Trophy, UserRound, Check, Eye, ImageIcon, PanelRight, Plus, Search, Trash2 } from 'lucide-react';
-import { AgentGuide } from './agent-publisher';
+import { ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Bot, Check, ChevronDown, Copy, Eye, ImageIcon, PenLine, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
 import { ProfileAssistant } from './profile-assistant';
-import { spoonRace } from '../../../packages/shared/profile-draft';
+import { playfulResults, type DraftPreview, type DraftPhoto } from '../../../packages/shared/profile-draft';
 import { Brand } from './brand';
 
-const emptyResult: Result = { title: '', displayUrl: 'digest.example', snippet: '' };
+const emptyResult: Result = { title: '', displayUrl: '', snippet: '' };
 const emptyPanel: Panel = { title: '', description: '' };
 
 async function webp(file: File) {
@@ -54,9 +46,18 @@ function getEditToken(id: string) {
 }
 
 export function Editor({ editing = false }: { editing?: boolean }) {
-  const [mode, setMode] = useState<'agent' | 'ai' | 'manual'>(editing ? 'manual' : 'agent');
+  const [mode, setMode] = useState<'agent' | 'ai' | 'manual'>(editing ? 'manual' : 'ai');
+  const [review, setReview] = useState(false);
+  const [suggestions, setSuggestions] = useState<DraftPhoto[]>([]);
+  const [selected, setSelected] = useState<DraftPhoto>();
+  const [generated, setGenerated] = useState(false);
+  const [active, setActive] = useState(0);
+  const [assisting, setAssisting] = useState(false);
+  const [checkedName, setCheckedName] = useState('');
+  const heading = useRef<HTMLHeadingElement>(null);
   const manual = mode === 'manual';
   const [name, setName] = useState('');
+  const [tagText, setTagText] = useState('');
   const [profile, setProfile] = useState<Profile>({ results: [{ ...emptyResult }] });
   const [loaded, setLoaded] = useState(false);
   const [token, setToken] = useState('');
@@ -75,6 +76,11 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   const [availability, setAvailability] = useState<Lookup['status'] | 'checking' | 'unknown'>();
   const initialToken = useRef<string | null>(null);
   const query = normalizeName(name);
+  const aliases = searchTags(tagText, query);
+  const tagError = tagText.split('"').length % 2 === 0 ? 'Close the quotation marks around your tag.'
+    : aliases.length > MAX_ALIASES ? 'Use up to ' + MAX_ALIASES + ' search tags.'
+    : aliases.some(tag => tag.length > MAX_NAME_LENGTH || tag.startsWith('#') || !/[\p{L}\p{N}]/u.test(tag))
+      ? 'Use letters or numbers in each tag, up to ' + MAX_NAME_LENGTH + ' characters. Leave out the leading #.' : '';
 
   useEffect(() => {
     if (editing || !query || link) {
@@ -89,9 +95,15 @@ export function Editor({ editing = false }: { editing?: boolean }) {
           cache: 'no-store', signal: controller.signal,
         });
         const result = await responseData<Pick<Lookup, 'status'>>(response);
-        if (!controller.signal.aborted) setAvailability(result.status);
+        if (!controller.signal.aborted) {
+          setCheckedName(query);
+          setAvailability(result.status);
+        }
       } catch {
-        if (!controller.signal.aborted) setAvailability('unknown');
+        if (!controller.signal.aborted) {
+          setCheckedName(query);
+          setAvailability('unknown');
+        }
       }
     }, 350);
     return () => {
@@ -102,7 +114,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
 
   useEffect(() => {
     if (!editing) {
-      setName(firstName(new URLSearchParams(location.search)));
+      setName(firstName(new URLSearchParams(location.search)).slice(0, MAX_NAME_LENGTH));
       setLoaded(true);
       return;
     }
@@ -119,6 +131,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
       .then((data) => {
         setEdit(data);
         setName(data.name);
+        setTagText(formatSearchTags(data.aliases ?? []));
         setProfile(data.profile);
       })
       .catch((err: Error) => setError(err.message))
@@ -143,6 +156,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
     const target = index + direction;
     [results[index], results[target]] = [results[target], results[index]];
     setProfile({ ...profile, results });
+    setActive(target);
   }
 
   function setPanel<K extends keyof Panel>(key: K, value: Panel[K]) {
@@ -150,18 +164,43 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   }
 
   async function choosePhoto(file?: File) {
-    setPendingFile(undefined);
     setError('');
     if (!file) return;
     setProcessing(true);
-    try { setPendingFile(await webp(file)); setRemoval(false); }
+    try {
+      setPendingFile(await webp(file));
+      setSelected(undefined);
+      setRemoval(false);
+    }
     catch (err) { setError((err as Error).message); }
     finally { setProcessing(false); }
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canSave || !manual) return;
+    if (!manual || tagError) return;
+    if (!review) {
+      for (const input of event.currentTarget.querySelectorAll<HTMLInputElement>('input[id^="url-"]')) {
+        input.setCustomValidity(DISPLAY_URL_PATTERN.test(input.value.trim()) ? '' : 'Enter a domain or web address.');
+      }
+      const invalid = event.currentTarget.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:invalid, textarea:invalid');
+      if (invalid) {
+        const details = invalid.closest('details');
+        if (details) details.open = true;
+        invalid.reportValidity();
+        return;
+      }
+      if (!query || taken || processing || !profile.results.length) return;
+      setError('');
+      setReview(true);
+      return;
+    }
+    if (!canSave) return;
+    const invalidName = event.currentTarget.querySelector<HTMLInputElement>('#profile-name:invalid');
+    if (invalidName) {
+      invalidName.reportValidity();
+      return;
+    }
     setBusy(true);
     setError('');
     setMessage('');
@@ -174,16 +213,17 @@ export function Editor({ editing = false }: { editing?: boolean }) {
       }) : undefined;
       if (edit) {
         const updated = await write<Pick<EditProfile, 'revision' | 'photo'>>('/api/profile/' + edit.id, {
-          profile, revision: edit.revision, photoBase64, removePhoto: removal,
+          profile, aliases, revision: edit.revision, photoBase64, removePhoto: removal,
         }, 'PUT', token);
-        setEdit({ ...edit, ...updated, photo: updated.photo, profile });
+        setEdit({ ...edit, ...updated, photo: updated.photo, profile, aliases });
         if (photoBase64) setSavedPreview(pendingFile);
         else if (removal) setSavedPreview(undefined);
         setPendingFile(undefined);
         setRemoval(false);
+        setReview(false);
         setMessage(photoBase64 ? 'Changes saved. Photo pending review.' : 'Changes saved.');
       } else {
-        const created = await write<{ editLink: string }>('/api/profile', { name, profile, photoBase64, challenge });
+        const created = await write<{ editLink: string }>('/api/profile', { name, profile, aliases, photoBase64, challenge });
         setLink(created.editLink);
       }
     } catch (err) {
@@ -195,12 +235,18 @@ export function Editor({ editing = false }: { editing?: boolean }) {
     }
   }
 
-  const allowForm = loaded && (!editing || edit);
+  useEffect(() => {
+    if (!loaded) return;
+    window.scrollTo(0, 0);
+    heading.current?.focus({ preventScroll: true });
+  }, [loaded, mode, review, link]);
+
   const photo = removal ? undefined : preview || (edit?.photo === 'approved' ? '/api/photo' + searchPath(name).slice(7) : undefined);
 
-  const title = link ? 'Profile published' : editing ? 'Edit profile' : 'Create a profile';
-  const taken = availability === 'published' || availability === 'unavailable';
-  const canSave = !!query && !busy && !processing && !taken && !link && (editing || !!challenge);
+  const title = link ? 'Profile published' : review ? 'Review profile' : editing ? 'Edit profile' : 'Create a profile';
+  const status = query && !editing ? (checkedName === query && availability ? availability : 'checking') : undefined;
+  const taken = status === 'published' || status === 'unavailable';
+  const canSave = !!query && !busy && !processing && !taken && !tagError && status !== 'checking' && !link && (editing || !!challenge);
   const publicUrl = profilePath(name);
   const availabilityText = {
     checking: 'Checking availability…',
@@ -211,270 +257,254 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   };
 
   const methods = [
-    { id: 'agent', label: 'External agent', icon: Bot },
     { id: 'ai', label: 'Googule AI', icon: Sparkles },
-    { id: 'manual', label: 'Manual editor', icon: PenLine },
+    { id: 'manual', label: 'Write manually', icon: PenLine },
+    { id: 'agent', label: 'Your agent', icon: Bot },
   ] as const;
-  const sections = [
-    { id: 'profile', label: 'Profile details', icon: UserRound },
-    { id: 'results', label: 'Search results', icon: List },
-    { id: 'panel', label: 'Knowledge panel', icon: PanelRight },
-    { id: 'photo', label: 'Profile photo', icon: ImageIcon },
-    { id: 'preview', label: 'Live preview', icon: Eye },
-  ];
-  const [section, setSection] = useState(editing ? 'profile' : 'assistant');
-  useEffect(() => {
-    if (!loaded || link || !manual) return;
-    function track() {
-      const cards = document.querySelectorAll<HTMLElement>('#profile-editor fieldset > [id]');
-      const visible = Array.from(cards).filter(card => card.getBoundingClientRect().top < 195);
-      setSection((visible.at(-1) ?? cards[0])?.id ?? 'profile');
-    }
-    track();
-    window.addEventListener('scroll', track, { passive: true });
-    return () => window.removeEventListener('scroll', track);
-  }, [loaded, link, edit, manual]);
-  const populated = !!profile.panel || profile.results.some(result => result.title || result.snippet);
-  return <div className={'dashboard' + (allowForm && !link ? ' editing-profile' : '')}>
-    <header className="dashboard-header">
-      <div className="dashboard-bar">
-        <Brand />
-        <div className="dashboard-crumb"><span>Profiles</span><ChevronRight size={15}/>{title}</div>
-        {allowForm && !link && manual && <>
-          <a className="mobile-preview" href="#preview" aria-label="Preview profile"><Eye size={18}/></a>
-          <Button type="submit" form="profile-editor" disabled={!canSave}>
-            {busy ? 'Working…' : editing ? 'Save changes' : 'Publish'}
-          </Button>
-        </>}
-      </div>
-    </header>
-    {allowForm && !link && <nav className="dashboard-nav" aria-label="Editor sections">
-      <a className="back-search" href="/"><ArrowLeft size={16}/>Back to search</a>
-      {!editing && <><h2>Create profile</h2>
-        {methods.map(({ id, label, icon: Icon }) =>
-          <button type="button" key={id} aria-pressed={mode === id} onClick={() => { setMode(id); window.scrollTo(0, 0); }}>
-            <Icon size={16}/>{label}
+  const populated = !!profile.panel || profile.results.some(result => result.title || result.snippet || result.displayUrl || result.date || result.category);
+  const panel = profile.panel;
+  const facts = panel?.facts ?? [];
+  const extras = playfulResults(name).filter(({ result }) => !profile.results.some(item => item.displayUrl === result.displayUrl));
+
+  function selectPhoto(item?: DraftPhoto) {
+    setSelected(item);
+    setPendingFile(item && new Blob([Uint8Array.from(atob(item.base64), char => char.charCodeAt(0))], { type: 'image/webp' }));
+  }
+
+  function applyDraft(draft: DraftPreview) {
+    if ((populated || pendingFile) && !window.confirm('Replace your current profile and photo with this draft?')) return false;
+    setSuggestions(draft.photos ?? []);
+    selectPhoto(draft.photos?.length === 1 ? draft.photos[0] : undefined);
+    setGenerated(true);
+    setReview(true);
+    setName(draft.name);
+    setProfile({ results: draft.results, panel: draft.panel });
+    setMode('manual');
+    setActive(0);
+    setError('');
+    return true;
+  }
+
+  function addResult(result: Result) {
+    const first = profile.results[0];
+    const blank = profile.results.length === 1 && !first.title && !first.displayUrl && !first.snippet && !first.date && !first.category;
+    const results = blank && result.title ? [result] : [...profile.results, result];
+    setProfile({ ...profile, results });
+    if (!review) setActive(results.length - 1);
+  }
+
+  const nameField = <div className="editor-field">
+    <div className="editor-row">
+      <label htmlFor="profile-name">Name or topic{!manual && ' (optional)'}</label>
+      <span id="availability" role="status">{editing ? 'Published name' : status && availabilityText[status]}</span>
+    </div>
+    <input id="profile-name" aria-describedby="availability" aria-invalid={taken} placeholder="e.g. Nova Rook"
+      required={manual} pattern={/^(?!\s*#).*[\p{L}\p{N}].*$/u.source} readOnly={editing}
+      disabled={assisting || busy} maxLength={MAX_NAME_LENGTH} value={name} onChange={event => setName(event.target.value)} />
+  </div>;
+  const tagsField = <div className="editor-field search-tags">
+    <div className="editor-row">
+      <label htmlFor="search-tags">Search tags</label>
+      <span>{aliases.length} / {MAX_ALIASES}</span>
+    </div>
+    <input id="search-tags" value={tagText} autoComplete="off" spellCheck={false} disabled={busy || assisting}
+      placeholder={'Nickname, username, "full name"'} aria-describedby="tag-help" aria-invalid={!!tagError}
+      onChange={event => setTagText(event.target.value)}
+      onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }}
+      onBlur={() => { if (!tagError) setTagText(formatSearchTags(aliases)); }} />
+    <p id="tag-help">Separate tags with spaces or commas. Put phrases in quotes. Your main name already works.</p>
+    {tagError && <p role="alert">{tagError}</p>}
+    {!!aliases.length && <div className="tag-list">
+      {aliases.map(tag => <button type="button" key={tag} disabled={busy || assisting} aria-label={'Remove ' + tag}
+        onClick={() => setTagText(formatSearchTags(aliases.filter(item => item !== tag)))}>
+        {tag}<X size={14}/>
+      </button>)}
+    </div>}
+  </div>;
+  const playfulMenu = profile.results.length < MAX_RESULTS && extras.length > 0 && <details className="playful-results">
+    <summary>Playful results <ChevronDown size={15}/></summary>
+    <div className="playful-options">
+      {extras.map(({ id, label, result }) => <button type="button" key={id} disabled={busy} onClick={() => addResult(result)}>
+        <Plus size={15}/>{label}
+      </button>)}
+    </div>
+  </details>;
+
+  return <div className="profile-editor">
+    <header><Brand /><a href="/"><ArrowLeft size={16} />Back to search</a></header>
+    <main>
+      <h1 ref={heading} tabIndex={-1}>{title}</h1>
+      {!loaded ? <p role="status">Loading…</p> : link ? <section className="published-profile">
+        <p>Your results are online. {pendingFile && 'Your photo will appear after review.'}</p>
+        <div className="editor-actions">
+          <a className="solid" href={publicUrl}>Open search page <ArrowRight size={16}/></a>
+          <button onClick={async () => setMessage(await copyText(location.origin + publicUrl))}><Copy size={16}/>Copy search link</button>
+        </div>
+        <h2>Private edit link</h2>
+        <p>Save this link to edit your search tags, results, knowledge panel and photo later. Anyone with the link can make changes. Your published name is fixed.</p>
+        <input aria-label="Private edit link" id="private-link" readOnly value={link} onFocus={event => event.currentTarget.select()} />
+        <div className="editor-actions">
+          <button onClick={async () => setMessage(await copyText(link))}><Copy size={16}/>Copy edit link</button>
+          <a href={link}>Edit profile <ArrowRight size={16}/></a>
+        </div>
+        <p role="status">{message}</p>
+      </section> : editing && !edit ? <p role="alert">{error}</p> : <form noValidate onSubmit={save} onChange={() => {
+        setMessage('');
+        setError('');
+      }}>
+        {!review && !editing && <nav aria-label="Creation method">
+          {methods.map(({id, label, icon: Icon}) => <button key={id} type="button" aria-pressed={mode === id}
+            disabled={assisting || processing} onClick={() => { setMode(id); setError(''); }}>
+            <Icon size={17}/>{label}
           </button>)}
-      </>}
-      {manual && <><h2>Editor</h2>
-      {sections.map(({id, label, icon: Icon}) =>
-        <a key={id} href={'#' + id} aria-current={section === id ? 'location' : undefined}>
-          <Icon size={16}/>{label}
-          {id === 'results' && <span>{profile.results.filter(result => result.title).length}</span>}
-        </a>)}
-      </>}
-    </nav>}
-    <main className="dashboard-main">
-      {allowForm && !link && <div className="workspace-head">
-        <h1>{title}</h1>
-        <p>{editing ? 'Update your public search results and profile details.' : manual ? 'Build the results people see when they search for you.' : mode === 'agent' ? 'Use your own AI agent to create a searchable profile from your public work.' : 'Turn your portfolio or bio into an editable profile.'}</p>
-      </div>}
-      {!loaded && <p role="status" className="text-sm text-muted-foreground">Loading editor…</p>}
-      {link ? <Card className="published-search">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2"><Check size={18} /> {name}</CardTitle>
-          <CardDescription>Share the search page or let someone search for the topic on Googule.</CardDescription>
-          {pendingFile && <p role="status">Photo uploaded and pending review.</p>}
-        </CardHeader>
-        <CardContent className="grid gap-3">
-          <div className="flex flex-wrap gap-2">
-            <a className={buttonVariants()} href={publicUrl}>Open search page</a>
-            <Button type="button" variant="outline" onClick={async () => setMessage(await copyText(location.origin + publicUrl))}>Copy search link</Button>
-          </div>
-          <Label htmlFor="private-link">Private edit link</Label>
-          <p className="text-sm text-muted-foreground">Save this link somewhere private. Anyone with it can change your results.</p>
-          <Input id="private-link" value={link} readOnly onFocus={(event) => event.currentTarget.select()} />
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" onClick={async () => setMessage(await copyText(link))}>Copy edit link</Button>
-            <a className={buttonVariants({ variant: 'ghost' })} href={link}>Edit profile</a>
-          </div>
-          <p role="status" className="text-sm text-muted-foreground">{message}</p>
-        </CardContent>
-      </Card> : allowForm && <>
-        {!editing && !manual && <div className="setup-workspace">
-          <ProfileAssistant agent={mode === 'agent'} name={name} populated={populated} onApply={({name, results, panel}) => {
-            setName(name);
-            setProfile({ results, panel });
-            setError('');
-            setMode('manual');
-            window.scrollTo(0, 0);
-          }} />
-          {mode === 'agent' && <AgentGuide />}
-        </div>}
-        {manual && <div className="editor-workspace">
-        <form id="profile-editor" onSubmit={save} className="grid gap-4">
-          <fieldset disabled={busy} className="grid gap-4">
-            <Card id="profile">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2"><Search size={18} />Name or topic</CardTitle>
-                <CardDescription>Googule also matches common questions, typos and reordered names.</CardDescription>
-              </CardHeader>
-              <CardContent className="grid gap-2">
-                <Input id="profile-name" aria-label="Name or topic" aria-describedby="availability" aria-invalid={taken}
-                  placeholder="e.g. Nova Rook" required pattern=".*[\p{L}\p{N}].*" readOnly={editing}
-                  maxLength={MAX_NAME_LENGTH} value={name} onChange={(event) => { setName(event.target.value); setError(''); }} />
-                <p id="availability" role="status" className={taken ? 'text-destructive' : 'text-muted-foreground'}>
-                  {editing ? 'This is your published profile name.' : availability && availabilityText[availability]}
-                </p>
-              </CardContent>
-            </Card>
-            <Card id="results">
-              <CardHeader>
-                <CardTitle>Search results</CardTitle>
-                <CardDescription>Put your strongest result first. Include the role, location or project people know you for.</CardDescription>
-                <CardAction><Badge variant="secondary">{profile.results.filter(result => result.title).length} / {MAX_RESULTS}</Badge></CardAction>
-              </CardHeader>
-              <CardContent className="grid gap-4">
-                {profile.results.map((result, index) => <div className="result-editor grid gap-3" key={index}>
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-medium">Result {index + 1}</p>
-                    {profile.results.length > 1 && <div className="flex gap-1">
-                      <Button type="button" variant="ghost" size="icon-sm" aria-label="Move result up"
-                        disabled={index === 0} onClick={() => moveResult(index, -1)}><ArrowUp /></Button>
-                      <Button type="button" variant="ghost" size="icon-sm" aria-label="Move result down"
-                        disabled={index === profile.results.length - 1} onClick={() => moveResult(index, 1)}><ArrowDown /></Button>
-                      <Button type="button" variant="ghost" size="icon-sm" aria-label="Remove result" onClick={() => setProfile({
-                        ...profile, results: profile.results.filter((_, position) => position !== index),
-                      })}><Trash2 /></Button>
-                    </div>}
-                  </div>
-                  <div className="grid gap-2">
-                    <Label htmlFor={'title-' + index}>Title</Label>
-                    <Input id={'title-' + index} required maxLength={100} placeholder="Nova Rook | Cloud cartographer" value={result.title} onChange={(event) => setResult(index, 'title', event.target.value)} />
-                  </div>
-                  <div className="grid gap-2">
-                    <Label htmlFor={'url-' + index}>Display URL</Label>
-                    <Input id={'url-' + index} required maxLength={180} placeholder="digest.example/profile" value={result.displayUrl}
-                      onChange={(event) => setResult(index, 'displayUrl', event.target.value)} />
-                  </div>
-                  <div className="grid gap-2">
-                    <Label htmlFor={'snippet-' + index}>Snippet</Label>
-                    <Textarea id={'snippet-' + index} required maxLength={320} placeholder="Describe the person or topic. Include details people might search for." value={result.snippet} onChange={(event) => setResult(index, 'snippet', event.target.value)} />
-                  </div>
-                  <div className="result-options">
-                    <div className="grid gap-2">
-                      <Label htmlFor={'date-' + index}>Date (optional)</Label>
-                      <Input id={'date-' + index} type="date" value={result.date ?? ''} onChange={(event) => setResult(index, 'date', event.target.value)} />
-                    </div>
-                    <div className="grid gap-2">
-                      <Label htmlFor={'category-' + index}>Search category</Label>
-                      <select className="result-category-control" id={'category-' + index} value={result.category ?? ''}
-                        onChange={(event) => setResult(index, 'category', event.target.value)}>
-                        <option value="">General result</option>
-                        {Object.entries(RESULT_CATEGORIES).map(([category, label]) => <option key={category} value={category}>{label}</option>)}
-                      </select>
-                    </div>
-                  </div>
-                </div>)}
-                <Button type="button" variant="outline" disabled={profile.results.length >= MAX_RESULTS}
-                  onClick={() => setProfile({ ...profile, results: [...profile.results, { ...emptyResult }] })}><Plus size={16} />Add a result</Button>
-                {!profile.results.some(result => result.displayUrl === 'playground.example/just-for-fun') &&
-                  <Button type="button" variant="ghost" disabled={profile.results.length >= MAX_RESULTS}
-                    onClick={() => setProfile({...profile, results: [...profile.results, spoonRace(name)]})}>
-                    <Trophy size={16} />Add a spoon race win
-                  </Button>}
-              </CardContent>
-            </Card>
-            <Card id="panel">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2"><PanelRight className="size-4" />Knowledge panel</CardTitle>
-                <CardDescription>Optional summary shown beside the results.</CardDescription>
-              </CardHeader>
-              <CardContent className="grid gap-3">
-                <Label>
-                  <Checkbox checked={!!profile.panel} onCheckedChange={(checked) => setProfile({
-                    ...profile, panel: checked ? { ...emptyPanel, title: name.trim() } : undefined,
-                  })} />
-                  Show a knowledge panel
-                </Label>
-                {profile.panel && <>
-                  <div className="grid gap-2">
-                    <Label htmlFor="panel-title">Panel title</Label>
-                    <Input id="panel-title" required maxLength={100} value={profile.panel.title} onChange={(event) => setPanel('title', event.target.value)} />
-                  </div>
-                  <div className="grid gap-2">
-                    <Label htmlFor="panel-subtitle">Subtitle (optional)</Label>
-                    <Input id="panel-subtitle" maxLength={100} value={profile.panel.subtitle ?? ''} onChange={(event) => setPanel('subtitle', event.target.value)} />
-                  </div>
-                  <div className="grid gap-2">
-                    <Label htmlFor="panel-description">Description</Label>
-                    <Textarea id="panel-description" required maxLength={600} value={profile.panel.description} onChange={(event) => setPanel('description', event.target.value)} />
-                  </div>
-                  {profile.panel.facts?.map((fact, index, facts) => (
-                    <div className="grid gap-2" key={index}>
-                      <div className="flex items-center justify-between">
-                        <Label htmlFor={'fact-label-' + index}>Fact {index + 1}</Label>
-                        <Button type="button" variant="ghost" size="icon-sm" aria-label={'Remove fact ' + (index + 1)}
-                          onClick={() => setPanel('facts', facts.filter((_, i) => i !== index))}><Trash2 /></Button>
-                      </div>
-                      <Input id={'fact-label-' + index} required placeholder="Current project" maxLength={60}
-                        value={fact.label} onChange={event => setPanel('facts', facts.map((item, i) =>
-                          i === index ? { ...item, label: event.target.value } : item))} />
-                      <Input aria-label={'Fact ' + (index + 1) + ' value'} required placeholder="The Atlas of Passing Clouds"
-                        maxLength={180} value={fact.value} onChange={event => setPanel('facts', facts.map((item, i) =>
-                          i === index ? { ...item, value: event.target.value } : item))} />
-                    </div>
-                  ))}
-                  <Button type="button" variant="outline" disabled={(profile.panel.facts?.length ?? 0) >= 10}
-                    onClick={() => setPanel('facts', [...(profile.panel?.facts ?? []), { label: '', value: '' }])}>
-                    <Plus size={16} />Add a fact
-                  </Button>
-                </>}
-              </CardContent>
-            </Card>
-            <Card id="photo">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2"><ImageIcon className="size-4" />Profile photo</CardTitle>
-                <CardDescription>Photos are reviewed before they appear on your search page.</CardDescription>
-              </CardHeader>
-              <CardContent className="grid gap-3">
-                {edit?.photo && !removal && <p className="text-sm text-muted-foreground">Current photo {edit.photo === 'pending' ? 'awaits review.' : 'is approved.'} <Button type="button"
-                  variant="link" className="h-auto px-0" disabled={processing} onClick={() => { setRemoval(true); setPendingFile(undefined); }}>Remove photo</Button></p>}
-                <div className="grid gap-2">
-                  <Label htmlFor="profile-photo">Choose a photo (optional)</Label>
-                  <Input id="profile-photo" type="file" accept="image/jpeg,image/png,image/webp,image/avif" disabled={processing}
-                    onChange={(event) => { void choosePhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
-                </div>
-                {processing && <p role="status" className="text-sm text-muted-foreground">Resizing photo…</p>}
-                {pendingFile && <div className="photo-ready">
-                  {preview && <img src={preview} alt="Selected profile photo" width={52} height={52}/>}
-                  <p role="status">Ready to upload when you {editing ? 'save' : 'publish'}.</p>
-                  <Button type="button" variant="outline" onClick={() => { setPendingFile(undefined); setMessage(''); }}>Clear</Button>
-                </div>}
-              </CardContent>
-            </Card>
-            {!editing && <Challenge key={attempt} action="create" onToken={setChallenge} />}
-            {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-            <div className="flex items-center gap-3">
-              <Button type="submit" disabled={!canSave}>{editing ? 'Save changes' : 'Publish profile'}</Button>
-              {editing && <a className={buttonVariants({ variant: 'outline' })} href={publicUrl}>View search</a>}
-              <p role="status" className="text-sm text-muted-foreground">{message}</p>
+        </nav>}
+        {review ? <section className="profile-review">
+          {generated ? nameField : <div className="review-query"><Search size={18}/>{name.trim()}</div>}
+          {tagsField}
+          {generated && <>
+            <div className="photo-choice">
+              {photo && <img src={photo} alt="Selected profile photo" width={72} height={72}/>}
+              <div>
+                <h2>{photo ? 'Profile photo' : 'Add a photo'}</h2>
+                <p>{selected ? selected.source.replace(/^www\./, '') : photo ? 'Uploaded photo' : suggestions.length ? 'Choose a photo below.' : 'Upload a photo from your device.'}</p>
+              </div>
+              {photo && <button type="button" disabled={busy || processing} onClick={() => selectPhoto()}>Remove</button>}
+              <label className="photo-upload">{photo ? 'Replace' : 'Upload'}
+                <input type="file" className="sr-only" aria-label="Upload profile photo" accept="image/jpeg,image/png,image/webp,image/avif"
+                  disabled={processing || busy} onChange={event => { void choosePhoto(event.target.files?.[0]); event.currentTarget.value = ''; }}/>
+              </label>
             </div>
-          </fieldset>
-        </form>
-        <Card id="preview" aria-label="Live preview">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2"><Eye size={18} />Search preview</CardTitle>
-            <CardAction><span className="live-status">Live</span><a href="#profile" className="preview-return">Back to editor</a></CardAction>
-          </CardHeader>
-          <CardContent className="preview-page">
-            <div className="preview-query"><Search size={18} />{name || 'Your name or topic'}</div>
-            {!populated && !photo ? <div className="empty-preview">
-              <div className="preview-lines" aria-hidden="true"><i/><i/><i/><i/><i/></div>
-              <strong>See your results as you write</strong>
-              <p>Apply a draft or add a result to preview your profile here.</p>
-            </div> : <>
-            <KnowledgePanel panel={profile.panel} photo={photo} photoLabel="Local profile photo preview" />
-            <ResultCards query={query} results={profile.results.slice(0, PAGE_SIZE).map((result) => ({
-              ...result, title: result.title || 'Your result title', displayUrl: result.displayUrl || 'digest.example',
-              snippet: result.snippet || 'Your result snippet will appear here.',
-            }))} />
-            </>}
-          </CardContent>
-        </Card>
-      </div>}
-      </>}
-      {!allowForm && error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+            {suggestions.length > 0 && !photo && <div className="draft-photos">
+              {suggestions.map((item, index) => <button type="button" key={index} disabled={busy || processing} onClick={() => selectPhoto(item)}>
+                <img src={'data:image/webp;base64,' + item.base64} alt={'Photo ' + (index + 1)} />
+                {item.source}
+              </button>)}
+            </div>}
+            {playfulMenu}
+          </>}
+          <KnowledgePanel panel={panel} photo={generated ? undefined : photo} photoLabel="Profile photo preview" />
+          {processing && <p role="status">Resizing photo…</p>}
+          {(pendingFile || (edit?.photo === 'pending' && !removal)) && <p>Photos appear publicly after approval.</p>}
+          <ResultCards results={profile.results} query={query} />
+          {!editing && <Challenge key={attempt} action="create" onToken={setChallenge} />}
+          {taken && <p role="alert">{availabilityText[status]}</p>}
+          {error && <p role="alert">{error}</p>}
+          <div className="editor-actions">
+            <button type="button" disabled={busy || processing} onClick={() => { setReview(false); setError(''); }}>
+              <PenLine size={16}/>{generated ? 'Edit profile' : 'Back to editor'}
+            </button>
+            <button type="submit" className="solid" disabled={!canSave}>
+              {busy ? 'Saving…' : editing ? 'Save changes' : 'Publish profile'} <Check size={16}/>
+            </button>
+          </div>
+        </section> : <>
+          {mode !== 'ai' && nameField}
+          {mode !== 'ai' && tagsField}
+          {!editing && <ProfileAssistant mode={mode} name={name} aliases={aliases} onApply={applyDraft} onBusy={setAssisting} taken={taken || !!tagError}/>}
+          {!manual && populated && <button className="resume-draft" type="button" disabled={assisting}
+            onClick={() => { setMode('manual'); setError(''); }}>
+            <ArrowLeft size={16}/>Return to your draft
+          </button>}
+          {mode === 'ai' && <details className="name-option" open={!!name || undefined}>
+            <summary>Use a specific name <ChevronDown size={15}/></summary>
+            {nameField}
+          </details>}
+          {manual && <>
+            <section className="result-fields">
+              <div className="editor-row">
+                <h2>Search results</h2>
+                <button type="button" disabled={profile.results.length >= MAX_RESULTS}
+                  onClick={() => addResult({ ...emptyResult })}><Plus size={16}/>Add result</button>
+              </div>
+              {profile.results.map((result, index) => <details className="result-entry" key={index} open={profile.results.length === 1 || active === index}
+                onToggle={event => { if (event.currentTarget.open) setActive(index); }}>
+                <summary><ChevronDown size={16}/><span>{result.title || 'Result ' + (index + 1)}</span></summary>
+                <div className="result-controls">
+                  <button type="button" aria-label="Move result up" disabled={index === 0} onClick={() => moveResult(index, -1)}><ArrowUp size={16}/></button>
+                  <button type="button" aria-label="Move result down" disabled={index === profile.results.length - 1} onClick={() => moveResult(index, 1)}><ArrowDown size={16}/></button>
+                  <button type="button" aria-label="Remove result" onClick={() => {
+                    setProfile({ ...profile, results: profile.results.filter((_, i) => i !== index) });
+                    setActive(Math.max(0, index - 1));
+                  }}><Trash2 size={16}/></button>
+                </div>
+                <div className="editor-fields">
+                  <div className="editor-field">
+                    <label htmlFor={'title-' + index}>Title</label>
+                    <input id={'title-' + index} required pattern={/.*\S.*/.source} maxLength={100} placeholder="Nova Rook | Graphic designer"
+                      value={result.title} onChange={event => setResult(index, 'title', event.target.value)} />
+                  </div>
+                  <div className="editor-field">
+                    <label htmlFor={'url-' + index}>Display URL</label>
+                    <input id={'url-' + index} required maxLength={180} placeholder="portfolio.example/work"
+                      value={result.displayUrl} onChange={event => setResult(index, 'displayUrl', event.target.value)} />
+                  </div>
+                  <div className="editor-field">
+                    <label htmlFor={'snippet-' + index}>Snippet</label>
+                    <textarea id={'snippet-' + index} required rows={3} maxLength={320} placeholder="Describe what this result is about."
+                      value={result.snippet} onChange={event => setResult(index, 'snippet', event.target.value)} />
+                  </div>
+                  <details className="extra-fields">
+                    <summary>Category and date <ChevronDown size={15}/></summary>
+                    <div className="editor-pair">
+                      <label>Category<select value={result.category ?? ''} onChange={event => setResult(index, 'category', event.target.value)}>
+                        <option value="">General</option>
+                        {Object.entries(RESULT_CATEGORIES).map(([category, label]) => <option key={category} value={category}>{label}</option>)}
+                      </select></label>
+                      <label>Date (optional)<input type="date" value={result.date ?? ''} onChange={event => setResult(index, 'date', event.target.value)} /></label>
+                    </div>
+                  </details>
+                </div>
+              </details>)}
+              {!profile.results.length && <p role="alert">Add at least one search result.</p>}
+              {playfulMenu}
+            </section>
+            <details className="optional-fields">
+              <summary><ImageIcon size={17}/>Profile photo <span>{pendingFile || (edit?.photo && !removal) ? 'Added' : 'Optional'}</span><ChevronDown size={16}/></summary>
+              <div className="editor-fields">
+                <p>Photos appear after review. Choose a JPG, PNG, WebP or AVIF under 12 MB.</p>
+                <input aria-label="Choose a photo" id="profile-photo" type="file" accept="image/jpeg,image/png,image/webp,image/avif" disabled={processing}
+                  onChange={event => { void choosePhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+                {processing && <p role="status">Resizing photo…</p>}
+                {pendingFile && <div className="editor-row">
+                  {preview && <img src={preview} alt="Selected photo" width={64} height={64}/>}
+                  <button type="button" disabled={processing} onClick={() => selectPhoto()}>Clear selection</button>
+                </div>}
+                {edit?.photo && !pendingFile && <div className="editor-row">
+                  <p>{removal ? 'Photo will be removed on save.' : edit.photo === 'pending' ? 'Photo pending review.' : 'Photo approved.'}</p>
+                  <button type="button" disabled={processing} onClick={() => setRemoval(!removal)}>{removal ? 'Undo removal' : 'Remove photo'}</button>
+                </div>}
+              </div>
+            </details>
+            <details className="optional-fields">
+              <summary><Search size={17}/>Knowledge panel <span>{panel ? 'Added' : 'Optional'}</span><ChevronDown size={16}/></summary>
+              <div className="editor-fields">
+                <label className="option"><input type="checkbox" checked={!!panel} onChange={event => setProfile({
+                  ...profile, panel: event.target.checked ? { ...emptyPanel, title: name.trim() } : undefined,
+                })}/>Show a summary beside the results</label>
+                {panel && <>
+                  <label>Panel title<input required pattern={/.*\S.*/.source} maxLength={100} value={panel.title} onChange={event => setPanel('title', event.target.value)} /></label>
+                  <label>Subtitle (optional)<input maxLength={100} value={panel.subtitle ?? ''} onChange={event => setPanel('subtitle', event.target.value)} /></label>
+                  <label>Description<textarea required maxLength={600} rows={3} value={panel.description} onChange={event => setPanel('description', event.target.value)} /></label>
+                  {facts.map((fact, index) => <div className="fact-row" key={index}>
+                    <input aria-label={'Fact ' + (index + 1) + ' label'} placeholder="Label" required pattern={/.*\S.*/.source} maxLength={60}
+                      value={fact.label} onChange={event => setPanel('facts', facts.map((item, i) => i === index ? { ...item, label: event.target.value } : item))} />
+                    <input aria-label={'Fact ' + (index + 1) + ' value'} placeholder="Value" required pattern={/.*\S.*/.source} maxLength={180}
+                      value={fact.value} onChange={event => setPanel('facts', facts.map((item, i) => i === index ? { ...item, value: event.target.value } : item))} />
+                    <button type="button" aria-label={'Remove fact ' + (index + 1)} onClick={() => setPanel('facts', facts.filter((_, i) => i !== index))}><Trash2 size={16}/></button>
+                  </div>)}
+                  {facts.length < 10 && <button type="button" onClick={() => setPanel('facts', [...facts, { label: '', value: '' }])}><Plus size={16}/>Add fact</button>}
+                </>}
+              </div>
+            </details>
+            {error && <p role="alert">{error}</p>}
+            <p role="status">{message}</p>
+            <div className="editor-actions">
+              {editing && <a href={publicUrl}>View search</a>}
+              <button className="solid" type="submit" disabled={taken || !!tagError || processing || !profile.results.length}><Eye size={17}/>Review profile</button>
+            </div>
+          </>}
+        </>}
+      </form>}
     </main>
   </div>;
 }

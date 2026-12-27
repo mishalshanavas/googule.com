@@ -563,6 +563,7 @@ img { max-width: 100%; }
 .result-stats, .inline-status { color: var(--faint); font-size: 14px; }
 .inline-status { margin-top: 8px; max-width: 652px; }
 .empty-title { font-size: 1.35rem; font-weight: 400; margin: 18px 0; }
+.actions a.secondary { text-decoration: none; }
 
 .results-grid {
   display: grid;
