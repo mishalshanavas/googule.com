@@ -1,8 +1,7 @@
-import { Brand, Rail, SearchBox } from '../components/brand';
+import { Brand, SearchBox } from '../components/brand';
 
 export default function NotFound() {
   return <main className="home">
-    <Rail />
     <div className="home-center missing-page">
       <Brand size="home" />
       <h1>404. That’s an error.</h1>

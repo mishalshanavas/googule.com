@@ -3,7 +3,7 @@
 import Script from 'next/script';
 import { useEffect, useRef, useState } from 'react';
 
-type Action = 'create' | 'report' | 'upload';
+type Action = 'create' | 'report' | 'upload' | 'stance';
 type Widget = {
   render: (node: HTMLElement, options: {
     sitekey: string;

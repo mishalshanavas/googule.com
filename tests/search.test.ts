@@ -1,3 +1,5 @@
+import { debateCommand, debatePath } from '../packages/shared/debate';
+import { DebateOverview } from '../apps/web/components/debate';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement } from 'react';
@@ -5,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { SearchBox } from '../apps/web/components/brand';
 import { RelatedSearches, ResultCards } from '../apps/web/components/results';
 import { SearchNavigation, searchView, selectResults } from '../apps/web/components/search-navigation';
+import { SearchOverview } from '../apps/web/components/search-overview';
 import { demoProfiles } from '../packages/shared/demo-profiles';
 import { firstName, searchPath, searchSubmissionPath } from '../packages/shared/profile';
 
@@ -15,11 +18,11 @@ test('the home search form submits only to Googule', () => {
   assert.doesNotMatch(html, /formaction=|google\.com/i);
 });
 
-test('web results offer only the supported search tabs on Googule', () => {
-  const html = renderToStaticMarkup(createElement(SearchNavigation, { name: 'Hai & tea', view: 'all', newest: false, web: true }));
-  assert.match(html, /href="\/search\?q=hai\+%26\+tea&amp;view=images"/);
-  assert.match(html, /view=books/);
-  assert.doesNotMatch(html, /Shopping|Videos|Tools|google\.com/);
+test('debate commands and public share links have distinct formats', () => {
+  assert.deepEqual(debateCommand(' SET:YES  Pineapple belongs on pizza '), { side: 'yes', topic: 'pineapple belongs on pizza' });
+  assert.deepEqual(debateCommand('set:no a hot dog is a sandwich'), { side: 'no', topic: 'a hot dog is a sandwich' });
+  assert.equal(debateCommand('set:maybe tea'), undefined);
+  assert.equal(debatePath('sample-id'), '/search?debate=sample-id');
 });
 
 test('submitted searches add fixed decoration while share links stay clean', () => {
@@ -55,6 +58,23 @@ test('related searches for Maple Quill stay on Googule', () => {
   assert.ok(hrefs.every((href) => href.startsWith('/search?q=')));
 });
 
+test('the public debate overview keeps the side and expiry behind Show more', () => {
+  const html = renderToStaticMarkup(createElement(DebateOverview, {
+    debate: { id: 'test', topic: 'pineapple belongs on pizza', side: 'no',
+      opening: 'Keep pizza savory.', points: ['Roasted peppers carry a savory flavor.'], expiresAt: 1_800_086_400_000 },
+    onEnd: () => {},
+  }));
+  for (const label of ['AI Overview', 'Read aloud', 'Quick breakdown', 'Show more', 'Keep pizza savory.', 'Roasted peppers carry a savory flavor.', 'People also ask', '<details', 'Copy summary']) {
+    assert.ok(html.includes(label));
+  }
+  assert.match(html, /aria-expanded="false"/);
+  assert.doesNotMatch(html, /Against|<time|· Ends/);
+  assert.doesNotMatch(html, /End debate|Debate mode|Fictional sources|AI-generated examples/);
+  assert.equal(renderToStaticMarkup(createElement(SearchOverview, {
+    name: 'maple quill', profile: demoProfiles['Maple Quill'],
+  })), '');
+});
+
 test('result favicons use distinct local marks and stay consistent for the same site', () => {
   const [library, fieldNotes] = demoProfiles['Maple Quill'].results;
   const html = renderToStaticMarkup(createElement(ResultCards, {
@@ -76,7 +96,7 @@ test('search sections link to local views with the active section and sort order
   for (const label of ['All', 'Images', 'Shopping', 'Videos', 'Maps', 'Short videos', 'More', 'Tools']) {
     assert.match(html, new RegExp('>' + label + '<'));
   }
-  assert.match(html, /href="\/search\?q=maple\+quill&amp;view=videos&amp;sort=newest" aria-current="page"/);
+  assert.match(html, /href="\/search\?q=maple\+quill&amp;profile=1&amp;view=videos&amp;sort=newest" aria-current="page"/);
   assert.equal(searchView(new URLSearchParams('tbm=isch')), 'images');
   assert.equal(searchView(new URLSearchParams('view=unknown')), 'all');
 });
@@ -89,4 +109,10 @@ test('section filters keep general results in All and Tools sorts dated results 
   assert.deepEqual(selectResults(published, 'maps', false), []);
   assert.deepEqual(selectResults(published, 'all', true), [workshop, general, library]);
   assert.deepEqual(published, [general, library, workshop]);
+});
+
+test('commands allow spaces around the colon and preserve the selected side', () => {
+  assert.deepEqual(debateCommand(' SET : Yes   Pineapples are spicy '), { side: 'yes', topic: 'pineapples are spicy' });
+  assert.deepEqual(debateCommand('set: no pineapple'), { side: 'no', topic: 'pineapple' });
+  assert.equal(debateCommand('set : pineapples are spicy'), undefined);
 });

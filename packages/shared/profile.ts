@@ -3,6 +3,7 @@ export const PAGE_SIZE = 10;
 export const MAX_PROFILE_BYTES = 12 * 1024;
 export const MAX_UPLOAD_BYTES = 200_000;
 export const MAX_NAME_LENGTH = 80;
+export const MAX_ALIASES = 5;
 export const ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 export const RESULT_CATEGORIES = {
@@ -52,18 +53,11 @@ export type Lookup =
   | { status: 'published'; profile: Profile; hasPhoto: boolean }
   | { status: 'missing' | 'unavailable' };
 
-export const webViews = ['all', 'images', 'books'] as const;
-export type WebView = typeof webViews[number];
-export type SearchResponse = Lookup | {
-  status: 'web';
-  view: WebView;
-  results: Result[];
-  images: { title: string; url: string; thumb: string }[];
-};
-
 export interface EditProfile {
   id: string;
   name: string;
+  aliases?: string[];
+  matchName?: true;
   revision: number;
   profile: Profile;
   photo?: 'pending' | 'approved';
@@ -73,12 +67,29 @@ export function normalizeName(name: string) {
   return name.toLowerCase().trim().replace(/\s+/gu, ' ');
 }
 
+// Keep word order and negation. Only simplify common question forms, articles and plurals.
+export function phraseKey(phrase: string) {
+  const clean = normalizeName(phrase).replace(/[?!.。！？]+$/u, '').trim();
+  const words = clean
+    .replace(/^(?:who is|what is|is it true that|is|are|do|does) /u, '')
+    .replace(/\b(?:is|are|count as|qualify as|considered|a kind of|a type of)\b/gu, ' ')
+    .split(/\s+/u)
+    .filter(word => !['a', 'an', 'the'].includes(word))
+    .map(word => word.replace(/^([a-z]{2,}(?:ch|sh|x))es$/u, '$1').replace(/^([a-z]{2,}[^sui])s$/u, '$1'));
+  // A lone keyword is too broad to claim through a longer phrase.
+  return words.length >= 2 && !words[0].startsWith('#') ? words.join(' ') : clean;
+}
+
 export function firstName(params: URLSearchParams) {
   return normalizeName(params.get('q') ?? '');
 }
 
 export function searchPath(name: string) {
   return '/search?' + new URLSearchParams({ q: normalizeName(name) });
+}
+
+export function profilePath(name: string) {
+  return searchPath(name) + '&profile=1';
 }
 
 // Fixed decoration shared by every submission. The app does not read these values.

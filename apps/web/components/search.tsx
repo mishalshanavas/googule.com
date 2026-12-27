@@ -1,23 +1,70 @@
 'use client';
 
-import { Flag, Search as SearchIcon, Share2 } from 'lucide-react';
+import { Share2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { firstName, PAGE_SIZE, searchPath, type SearchResponse } from '../../../packages/shared/profile';
+import { firstName, PAGE_SIZE, profilePath, searchPath } from '../../../packages/shared/profile';
+import { STORIES_PER_PAGE, debateCommand, debatePath, type SearchResponse } from '../../../packages/shared/debate';
+import { demoProfiles } from '../../../packages/shared/demo-profiles';
 import { Brand, SearchBox } from './brand';
 import { Challenge } from './challenge';
 import { copyText, responseData, write } from './api';
+import { DebateOverview, forgetDebate } from './debate';
 import { ProfileAsk } from './profile-ask';
 import { ImageGrid, KnowledgePanel, PeopleAlsoAsk, RelatedSearches, ResultCards } from './results';
 import { SearchNavigation, searchView, searchViewPath, selectResults, viewLabels } from './search-navigation';
+import { SearchOverview } from './search-overview';
+
+const webFilters = ['All', 'Web', 'Reference'] as const;
+type WebFilter = typeof webFilters[number];
+
+function isReference(result: { displayUrl: string }) {
+  return /^en\.(wikipedia|wiktionary)\.org\//i.test(result.displayUrl);
+}
 
 const searchInputId = 'results-search-input';
+const sampleName = 'Maple Quill';
+const sample = demoProfiles[sampleName].panel;
+
+function SearchPlaceholder({ view }: { view: ReturnType<typeof searchView> }) {
+  return <div role="status">
+    <span className="sr-only">Fetching search results</span>
+    <div className="search-placeholder" aria-hidden="true">
+      {view === 'all' && <div className="placeholder-overview">
+        <span className="placeholder-label" />
+        <span className="placeholder-heading" />
+        <span className="placeholder-line" />
+        <span className="placeholder-line short" />
+      </div>}
+      {view === 'images' ? <div className="image-grid">
+        {[0, 1, 2, 3].map(index => <span className="placeholder-image" key={index} />)}
+      </div> : [0, 1, 2].map(index => <div className="placeholder-result" key={index}>
+        <div className="placeholder-source"><span className="placeholder-icon" /><span className="placeholder-label" /></div>
+        <span className="placeholder-heading" />
+        <span className="placeholder-line" />
+        <span className="placeholder-line short" />
+      </div>)}
+    </div>
+  </div>;
+}
+
+function SampleSearch() {
+  return <section className="search-overview" aria-labelledby="sample-search-heading">
+    <header className="overview-header"><h2 id="sample-search-heading">Sample search</h2></header>
+    <h3 className="overview-query">{sampleName}</h3>
+    <p className="overview-summary">{sample?.description}</p>
+    <a className="overview-ask" href={profilePath(sampleName)}>Try this search</a>
+  </section>;
+}
 
 export function Search({ demoPhoto }: {
   demoPhoto?: { name: string; src: string; alt: string };
 }) {
   const [name, setName] = useState('');
+  const [startingDebate, setStartingDebate] = useState(false);
   const [view, setView] = useState<ReturnType<typeof searchView>>('all');
+  const [filter, setFilter] = useState<WebFilter>('All');
   const [newest, setNewest] = useState(false);
+  const [directLink, setDirectLink] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [lookup, setLookup] = useState<SearchResponse>();
   const [error, setError] = useState('');
@@ -26,26 +73,105 @@ export function Search({ demoPhoto }: {
   const [challenge, setChallenge] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [message, setMessage] = useState('');
+  const [manualLink, setManualLink] = useState('');
   const [shareStatus, setShareStatus] = useState('');
   const [askOpen, setAskOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const serverOffset = useRef(0);
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const q = firstName(params);
+    const direct = params.get('debate');
+    const starting = /^set\s*:/u.test(q) && direct === null && params.get('profile') !== '1';
+    setStartingDebate(starting);
+    setDirectLink(direct !== null);
     setName(q);
     setView(searchView(params));
     setNewest(params.get('sort') === 'newest');
     setLoaded(true);
-    if (!q) return;
-    document.title = q + ' · Googule';
-    const abort = new AbortController();
-    fetch('/api' + searchViewPath(q, searchView(params), false), { signal: abort.signal })
-      .then(responseData<SearchResponse>)
-      .then(setLookup)
-      .catch((err: Error) => { if (err.name !== 'AbortError') setError(err.message); });
-    return () => abort.abort();
+    if (starting || (!q && direct === null)) return;
+    if (q) document.title = q + ' · Googule';
+    let abort: AbortController;
+    let displayedDebate = '';
+    let refresh: AbortController | undefined;
+    const request = new URLSearchParams({ q });
+    if (params.get('profile') === '1') request.set('profile', '1');
+    else if (direct !== null) request.set('debate', direct);
+    function load() {
+      abort?.abort();
+      refresh?.abort();
+      displayedDebate = '';
+      abort = new AbortController();
+      const { signal } = abort;
+      setLookup(undefined);
+      setPage(1);
+      setAskOpen(false);
+      setShareStatus('');
+      setManualLink('');
+      setError('');
+      fetch('/api/search?' + request, { signal: AbortSignal.any([signal, AbortSignal.timeout(25000)]), cache: 'no-store' })
+        .then(response => {
+          const date = Date.parse(response.headers.get('date') ?? '');
+          if (!signal.aborted && Number.isFinite(date)) serverOffset.current = date - Date.now();
+          return responseData<SearchResponse>(response);
+        })
+        .then(result => {
+          if (signal.aborted) return;
+          setError('');
+          setLookup(result);
+          if (result.status === 'debate') {
+            displayedDebate = result.debate.id;
+            if (direct !== null) {
+              setName(result.debate.topic);
+              document.title = result.debate.topic + ' · Googule';
+            }
+          } else if (result.status === 'debate-inactive' && direct) {
+            forgetDebate(direct);
+          }
+        })
+        .catch((err: Error) => { if (!signal.aborted) setError(err.message); });
+    }
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) load();
+    }
+    async function recheck() {
+      if (!displayedDebate || document.hidden) return;
+      const id = displayedDebate;
+      refresh?.abort();
+      refresh = new AbortController();
+      const signal = AbortSignal.any([refresh.signal, AbortSignal.timeout(8000)]);
+      try {
+        const response = await fetch('/api/search?debate=' + id, { signal, cache: 'no-store' });
+        const result = await responseData<SearchResponse>(response);
+        if (!signal.aborted && result.status === 'debate-inactive') {
+          if (direct === null) return load();
+          displayedDebate = '';
+          forgetDebate(id);
+          setManualLink('');
+          setLookup(result);
+        }
+      } catch {
+        // A temporary connection failure leaves the original expiry timer in effect.
+      }
+    }
+    function sync(event: StorageEvent) {
+      if (event.key === 'googule-active-debate') void recheck();
+    }
+    load();
+    const checkCurrent = window.setInterval(recheck, 30000);
+    document.addEventListener('visibilitychange', recheck);
+    window.addEventListener('storage', sync);
+    window.addEventListener('pageshow', restore);
+    return () => {
+      abort.abort();
+      refresh?.abort();
+      window.clearInterval(checkCurrent);
+      document.removeEventListener('visibilitychange', recheck);
+      window.removeEventListener('storage', sync);
+      window.removeEventListener('pageshow', restore);
+    };
   }, []);
 
   async function report() {
@@ -62,11 +188,37 @@ export function Search({ demoPhoto }: {
     } finally { setBusy(false); }
   }
 
-  const web = lookup?.status === 'web' ? lookup : undefined;
+  const debate = lookup?.status === 'debate' ? lookup.debate : undefined;
+  useEffect(() => {
+    if (!debate) return;
+    const expire = () => {
+      forgetDebate(debate.id);
+      setLookup({ status: 'debate-inactive' });
+    };
+    const timer = window.setTimeout(expire, Math.max(0, debate.expiresAt - Date.now() - serverOffset.current));
+    return () => window.clearTimeout(timer);
+  }, [debate]);
   const profile = lookup?.status === 'published' ? lookup.profile : undefined;
-  const activeView = web?.view ?? view;
-  const results = web?.results ?? (profile ? selectResults(profile.results, view, newest) : []);
-  const total = Math.ceil(results.length / PAGE_SIZE);
+  const web = lookup?.status === 'web' ? lookup : undefined;
+  const canFilter = web && web.results.some(isReference) && web.results.some(item => !isReference(item));
+  const results = web && canFilter && filter !== 'All'
+    ? web.results.filter(item => isReference(item) === (filter === 'Reference'))
+    : web?.results ?? (profile ? selectResults(profile.results, view, newest) : []);
+  const resultsView = web ? 'all' : view;
+  const total = debate
+    ? ((debate.stories?.length ?? 0) >= STORIES_PER_PAGE ? 2 : 1)
+    : Math.ceil(results.length / PAGE_SIZE);
+  useEffect(() => {
+    function readPage() {
+      const params = new URLSearchParams(location.search);
+      setFilter(webFilters.find(item => item === params.get('source')) ?? 'All');
+      const number = Number(params.get('page'));
+      setPage(Number.isSafeInteger(number) && number > 0 && number <= total ? number : 1);
+    }
+    readPage();
+    window.addEventListener('popstate', readPage);
+    return () => window.removeEventListener('popstate', readPage);
+  }, [total, lookup]);
   const start = (page - 1) * PAGE_SIZE;
   const pageResults = results.slice(start, start + PAGE_SIZE);
   const showQuestions = profile && view === 'all' && page === 1;
@@ -75,73 +227,96 @@ export function Search({ demoPhoto }: {
   const placeholder = profile && demoPhoto?.name === name ? demoPhoto : undefined;
   const photo = approvedPhoto ?? placeholder?.src;
 
-  function goToPage(number: number) {
+  function goToPage(number: number, source = filter) {
+    const url = new URL(location.href);
+    if (source === 'All') url.searchParams.delete('source');
+    else url.searchParams.set('source', source);
+    setFilter(source);
+    if (number === 1) url.searchParams.delete('page');
+    else url.searchParams.set('page', String(number));
+    history.pushState(history.state, '', url);
     setPage(number);
     heading.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }
 
   async function copySearchLink() {
-    const status = await copyText(new URL(searchViewPath(name, activeView, !web && newest), location.origin).href);
-    setShareStatus(status === 'Link copied.' ? status : 'Copy the link from the address bar.');
+    let path = searchPath(name);
+    if (debate) path = debatePath(debate.id);
+    else if (profile) path = searchViewPath(name, view, newest);
+    if (canFilter && filter !== 'All') path += '&source=' + filter;
+    if (page > 1) path += '&page=' + page;
+    const link = new URL(path, location.origin).href;
+    const status = await copyText(link);
+    setManualLink(status === 'Link copied.' ? '' : link);
+    setShareStatus(status);
   }
 
   const toggleAsk = () => setAskOpen((open) => !open);
 
   return <>
-    <aside className="search-rail" aria-label="Search shortcuts">
-      <Brand size="compact" />
-      <button className="rail-btn" type="button" aria-label="Focus search" title="Focus search"
-        onClick={() => document.getElementById(searchInputId)?.focus()}>
-        <SearchIcon size={19} aria-hidden="true" />
-      </button>
-      {profile && <a className="rail-btn search-rail-report" href="#report-name"
-        aria-label="Report this name" title="Report this name"><Flag size={18} aria-hidden="true" /></a>}
-    </aside>
     <header id="search-top" className="search-header">
-      <Brand size="compact" />
-      <SearchBox initial={name} key={name} inputId={searchInputId} askOpen={askOpen}
-        onAsk={toggleAsk} />
-      {name && <div className="search-share">
-        <button type="button" onClick={copySearchLink} aria-label="Copy search link" title="Copy search link">
+      <Brand />
+      <SearchBox initial={startingDebate && debateCommand(name)?.topic === '' ? name + ' ' : name} key={name} inputId={searchInputId} askOpen={askOpen}
+        onAsk={profile ? toggleAsk : undefined} />
+      {(profile || debate || web) && <div className="search-share">
+        <button type="button" onClick={copySearchLink} aria-label={debate ? "Copy debate link" : "Copy search link"} title={debate ? "Copy debate link" : "Copy search link"}>
           <Share2 size={18} aria-hidden="true" />
         </button>
         <span className="search-share-status" role="status">{shareStatus}</span>
       </div>}
-      {name && <SearchNavigation name={name} view={activeView} newest={newest} web={!!web}
+      {canFilter && <nav className="search-tabs" aria-label="Filter results">
+        {webFilters.map(source => <button className="search-tab source-filter" type="button" key={source}
+          aria-current={filter === source ? 'page' : undefined} onClick={() => goToPage(1, source)}>{source}</button>)}
+      </nav>}
+      {profile && <SearchNavigation name={name} view={view} newest={newest}
         onAsk={toggleAsk} askOpen={askOpen} />}
     </header>
     <main className="search-main">
-      {askOpen && <ProfileAsk profile={profile} name={name} onClose={toggleAsk} />}
-      {(!loaded || (name && !lookup && !error)) && <p className="result-stats" role="status">Loading results…</p>}
-      {loaded && !name && <p className="result-stats">Enter a search phrase.</p>}
+      {manualLink && (profile || debate || web) && <input aria-label="Share link" readOnly value={manualLink} onFocus={event => event.target.select()} />}
+      {(profile || web || debate) && <h1 ref={heading} tabIndex={-1} className="sr-only">{viewLabels[resultsView]} results for {name}</h1>}
+      {debate && <DebateOverview key={debate.id} page={page} debate={debate} onEnd={() => {
+        forgetDebate(debate.id);
+        setLookup({ status: 'debate-inactive' });
+      }} />}
+      {profile && view === 'all' && page === 1 &&
+        <SearchOverview name={name} profile={profile} onAsk={askOpen ? undefined : () => setAskOpen(true)} />}
+      {askOpen && profile && <ProfileAsk profile={profile} name={name} onClose={toggleAsk} />}
+      {(!loaded || (!startingDebate && !lookup && !error && (name || directLink))) && <SearchPlaceholder view={view} />}
+      {loaded && !name && !directLink && !lookup && !error && !startingDebate && <SampleSearch />}
+      {startingDebate && <p>Enter <code>set:yes</code> or <code>set:no</code> followed by the topic you want to debate.</p>}
+      {lookup?.status === 'debate-inactive' && <h1 className="empty-title">This debate is no longer active.</h1>}
       {error && <p className="error" role="alert">{error}</p>}
+      {(error || lookup?.status === 'missing') && <div className="actions">
+        <button className="secondary" onClick={() => location.reload()}>Retry search</button>
+        {name && !directLink && <a className="overview-ask" rel="noreferrer"
+          href={'https://www.google.com/search?' + new URLSearchParams({ q: name })}>Search Google for “{name}”</a>}
+      </div>}
       {lookup?.status === 'unavailable' && <h1 className="empty-title">This search is unavailable.</h1>}
       {(profile || web) && <>
-        <h1 ref={heading} tabIndex={-1} className="sr-only">{viewLabels[activeView]} results for {name}</h1>
         <div className="results-grid">
-          <div className={web ? 'results-column web-results' : 'results-column'}>
-            {activeView === 'images' ? <ImageGrid images={web?.images ?? (photo ? [{ title: profile?.panel?.title ?? name, url: photo, thumb: photo }] : [])} /> : <>
+          <div className="results-column">
+            {profile && view === 'images' ? <ImageGrid images={photo ? [{ title: profile.panel?.title ?? name, url: photo, thumb: photo }] : []} /> : <>
               {results.length > 0 ? <ResultCards results={showQuestions ? pageResults.slice(0, 2) : pageResults} start={start} query={name} /> :
-                <p className="result-stats">No results in {viewLabels[activeView]} for “{name}”.</p>}
+                <p className="result-stats">No results in {viewLabels[view]} for “{name}”.</p>}
               {showQuestions && <>
                 <PeopleAlsoAsk panel={profile.panel} results={profile.results} />
                 {pageResults.length > 2 && <ResultCards results={pageResults.slice(2)} start={2} query={name} />}
               </>}
               {profile && view === 'all' && <RelatedSearches name={name} panel={profile.panel} />}
-              {total > 1 && <nav className="pagination pagination-pages" aria-label="Results pages">
-                {page > 1 && <button onClick={() => goToPage(page - 1)}>Previous</button>}
-                {Array.from({ length: total }, (_, index) => index + 1).map((number) =>
-                  <button key={number} aria-current={number === page ? 'page' : undefined} aria-label={'Page ' + number}
-                    onClick={() => goToPage(number)}>{number}</button>)}
-                {page < total && <button onClick={() => goToPage(page + 1)}>Next</button>}
-              </nav>}
             </>}
           </div>
           {profile && view === 'all' && <KnowledgePanel panel={profile.panel} photo={photo}
             photoLabel={approvedPhoto ? undefined : placeholder?.alt} inSearch />}
         </div>
       </>}
+      {total > 1 && <nav className="pagination pagination-pages" aria-label="Results pages">
+        {page > 1 && <button onClick={() => goToPage(page - 1)}>Previous</button>}
+        {Array.from({ length: Math.max(10, total) }, (_, index) => index + 1).map(number =>
+          <button key={number} disabled={number > total} aria-current={number === page ? 'page' : undefined}
+            aria-label={'Page ' + number} onClick={() => goToPage(number)}>{number}</button>)}
+        {page < total && <button onClick={() => goToPage(page + 1)}>Next</button>}
+      </nav>}
       {profile && <div id="report-name" className="report" tabIndex={-1}>
         {!reporting && <button className="text-button" onClick={() => { setMessage(''); setReporting(true); }}>Report this name</button>}
         {reporting && <>

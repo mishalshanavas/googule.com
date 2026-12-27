@@ -1,17 +1,21 @@
 import { randomUUID } from 'node:crypto';
-import { ID_PATTERN, MAX_PROFILE_BYTES, MAX_UPLOAD_BYTES, firstName, searchPath, type EditProfile, type Lookup } from '../../packages/shared/profile';
-import { blockedName } from '../../packages/shared/moderation';
+import { ID_PATTERN, MAX_PROFILE_BYTES, MAX_UPLOAD_BYTES, firstName, profilePath, searchPath, type EditProfile, type Lookup } from '../../packages/shared/profile';
+import { DEBATE_DURATION, STORIES_PER_PAGE, MAX_QUERY_LENGTH, debatePath, type Debate } from '../../packages/shared/debate';
+import { blockedName, blockedText } from '../../packages/shared/moderation';
 import { FOOTER } from '../../packages/shared/copy';
 import { EDIT_HEADER, createToken, tokenHash, verifyToken, viewerKey, type Action, type VerifyChallenge } from './auth';
 import { sanitizePhoto, type Photos, type MemoryPhotos } from './photos';
-import type { NameRecord, SavedProfile, Store } from './store';
-import { ApiError, nameInput, profileInput, record, uploadId, writeName } from './validation';
+import { resolveSearch, type DebateRecord, type NameRecord, type SavedProfile, type Store } from './store';
+import { ApiError, nameInput, profileInput, record, searchAliases, uploadId, writeName } from './validation';
+import { colorQuestion, colorTopic } from './color-question';
 import { searchWeb } from './web-search';
+import { openAIDebates, validateArgument, type DebateAI } from './debate-ai';
 
 const NO_CACHE = 'no-store';
 const PUBLIC_CACHE = 'public, max-age=0, s-maxage=60, must-revalidate, stale-if-error=0';
 const fallbackDigest = tokenHash('invalid');
-const limits = { create: 3, upload: 5, report: 10 };
+const limits = { create: 3, upload: 5, report: 10, stance: 5 };
+const debateRoute = /^\/api\/stances\/([0-9a-f-]{36})$/;
 const NOINDEX = { 'x-robots-tag': 'noindex, nofollow' };
 
 const headers = {
@@ -63,15 +67,18 @@ function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 }
 
-function preview(origin: string, name?: string, lookup?: Lookup) {
+function preview(origin: string, name?: string, lookup?: Lookup, debate?: Debate | null) {
   const visible = name && lookup?.status !== 'unavailable';
-  const title = escapeHtml(visible ? name + ' · Googule' : 'Googule · Parody search');
-  const summary = escapeHtml(lookup?.status === 'published'
+  const title = escapeHtml(debate
+    ? debate.topic + ' · ' + (debate.side === 'yes' ? 'For' : 'Against') + ' · Googule'
+    : visible ? name + ' · Googule' : 'Googule · Parody search');
+  const summary = escapeHtml(debate ? 'Open this debate on Googule.' : lookup?.status === 'published'
     ? lookup.profile.results[0].snippet
     : lookup?.status === 'missing'
-      ? 'Open this search to see web results on Googule.'
+      ? 'Open this search on Googule.'
       : 'Parody search from Googule.');
-  const link = escapeHtml(origin + (visible ? searchPath(name) : '/'));
+  const searchLink = visible ? (lookup?.status === 'published' ? profilePath(name) : searchPath(name)) : '/';
+  const link = escapeHtml(origin + (debate ? debatePath(debate.id) : searchLink));
   const thumbnail = lookup?.status === 'published' && lookup.hasPhoto && name
     ? '<meta property="og:image" content="' + escapeHtml(origin + '/api/photo' + searchPath(name).slice('/search'.length)) + '">'
     : '';
@@ -80,7 +87,7 @@ function preview(origin: string, name?: string, lookup?: Lookup) {
     '"><meta property="og:description" content="' + summary + '"><meta property="og:url" content="' + link + '">' + thumbnail +
     '<meta name="twitter:card" content="summary"><body><h1>' + title + '</h1><p>' + summary +
     '</p><p><a href="' + link + '">Open Googule</a></p><footer>' + escapeHtml(FOOTER) + '</footer></body></html>';
-  return new Response(html, { headers: { ...headers, ...NOINDEX, 'content-type': 'text/html; charset=utf-8', 'cache-control': PUBLIC_CACHE } });
+  return new Response(html, { headers: { ...headers, ...NOINDEX, 'content-type': 'text/html; charset=utf-8', 'cache-control': debate !== undefined ? NO_CACHE : PUBLIC_CACHE } });
 }
 
 interface Config {
@@ -90,10 +97,12 @@ interface Config {
   ipSecret: string;
   verify: VerifyChallenge;
   localUploads?: MemoryPhotos;
+  debateAI?: DebateAI;
   webSearch?: typeof searchWeb;
+  now?: () => number;
 }
 
-export function buildApi({ store, photos, origin, ipSecret, verify, localUploads, webSearch = searchWeb }: Config) {
+export function buildApi({ store, photos, origin, ipSecret, verify, localUploads, debateAI = openAIDebates(), webSearch = searchWeb, now = Date.now }: Config) {
   async function authenticate(id: string, req: Request) {
     const name = await store.nameForId(id);
     const row = name ? await store.lookup(name) : undefined;
@@ -117,6 +126,158 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
     return key;
   }
 
+  function activeDebate(id: string, row?: DebateRecord): Debate | undefined {
+    if (!row?.argument || row.ended || row.expiresAt === undefined || row.expiresAt <= now()) return;
+    return { id, topic: row.topic, side: row.side, expiresAt: row.expiresAt, ...row.argument };
+  }
+
+  // Keep old reservations for idempotency, but never reactivate a replaced publication.
+  async function currentRow(id: string) {
+    const row = await store.debate(id);
+    if (row?.argument && !(await store.debateEntries(now())).some(entry => entry.id === id)) return { ...row, ended: true as const };
+    return row;
+  }
+
+  async function createDebate(req: Request, ip?: string) {
+    const body = await getJson(req);
+    const { id, side } = body;
+    const topic = writeName(body.topic);
+    const token = req.headers.get(EDIT_HEADER);
+    if (typeof id !== 'string' || !ID_PATTERN.test(id) || (side !== 'yes' && side !== 'no') ||
+        !token || !/^[a-zA-Z0-9_-]{43}$/.test(token) || blockedText(topic)) {
+      throw new ApiError(400, 'Enter a topic and choose For or Against to start a debate.');
+    }
+
+    const debateId = id;
+    function existing(row?: DebateRecord) {
+      if (!row) return;
+      if (!verifyToken(token, row.tokenHash) || row.topic !== topic || row.side !== side) {
+        throw new ApiError(409, 'This debate request is already in use.');
+      }
+      const debate = activeDebate(debateId, row);
+      if (debate) return json({ status: 'debate', debate });
+      if (row.argument) throw new ApiError(410, 'This debate has ended.');
+      if (row.leaseUntil > now()) throw new ApiError(409, 'This debate is being prepared. Try again shortly.', 2);
+    }
+
+    const previous = existing(await currentRow(id));
+    if (previous) return previous;
+    await gate(body, ip, 'stance');
+    const lease = randomUUID();
+    const started = now();
+    const reserved = await store.reserveDebate(id, {
+      lease, leaseUntil: started + 30_000, tokenHash: tokenHash(token), topic, side,
+      expires: Math.ceil((started + DEBATE_DURATION) / 1000),
+    }, started);
+    if (!reserved) {
+      return existing(await currentRow(id)) ?? json({ error: 'Retry to publish this debate.' }, 409);
+    }
+
+    let argument;
+    try {
+      argument = validateArgument(await debateAI.generate(topic, side));
+    } catch {
+      await store.releaseDebate(id, lease);
+      throw new ApiError(503, 'The argument couldn’t be prepared. Retry to publish your debate.', 2);
+    }
+    const expiresAt = now() + DEBATE_DURATION;
+    if (!await store.publishDebate(id, lease, argument, expiresAt, {
+      id, topic, expiresAt, key: colorTopic(topic) ?? 'topic:' + questionForm(topic),
+    })) {
+      return existing(await currentRow(id)) ?? json({ error: 'Retry to publish this debate.' }, 409);
+    }
+    return json({ status: 'debate', debate: { id, topic, side, expiresAt, ...argument } }, 201);
+  }
+
+  async function secondPage(id: string) {
+    const row = await currentRow(id);
+    const debate = activeDebate(id, row);
+    if (!debate || !row?.argument) throw new ApiError(410, 'This debate has ended.');
+    if (debate.stories?.length !== STORIES_PER_PAGE || !debateAI.more) {
+      throw new ApiError(404, 'No more results are available.');
+    }
+    // Use a separate reservation so ordinary searches never read page two.
+    const key = id + ':page2';
+    const cached = await store.debate(key);
+    if (cached?.argument) return json({ stories: cached.argument.stories });
+    const lease = randomUUID();
+    const started = now();
+    if (!await store.reserveDebate(key, {
+      lease, leaseUntil: started + 30_000, tokenHash: row.tokenHash,
+      topic: row.topic, side: row.side, expires: row.expires,
+    }, started)) return json({ pending: true }, 202);
+
+    let page;
+    try {
+      const stories = await debateAI.more(row.topic, row.side, row.argument);
+      page = validateArgument({ opening: debate.opening, points: [], stories });
+      if (page.stories?.length !== STORIES_PER_PAGE) throw new Error('Incomplete page');
+    } catch {
+      await store.releaseDebate(key, lease);
+      throw new ApiError(503, 'Couldn’t load more results. Please retry.');
+    }
+    if (!activeDebate(id, await currentRow(id))) throw new ApiError(410, 'This debate has ended.');
+    if (!await store.publishDebate(key, lease, page, debate.expiresAt)) return json({ pending: true }, 202);
+    return json({ stories: page.stories });
+  }
+
+  // Moving a single copula to the front turns a statement into a yes/no question.
+  // Preserve all other words, including negation, and leave ambiguous cases to the model.
+  function questionForm(phrase: string) {
+    const clean = phrase.replace(/[?!.]+$/u, '').trim();
+    const match = /^(.+?) (is|are|was|were) (.+)$/u.exec(clean);
+    if (!match || /\b(?:is|are|was|were)\b/u.test(match[1] + ' ' + match[3])) return clean;
+    return match[2] + ' ' + match[1] + ' ' + match[3];
+  }
+
+  async function matchDebate(query: string, ip?: string) {
+    const entries = (await store.debateEntries(now())).sort((a, b) => b.expiresAt - a.expiresAt);
+    if (!entries.length) return;
+    const form = questionForm(query);
+    const exact = entries.find(entry => questionForm(entry.topic) === form);
+    if (exact) return activeDebate(exact.id, await currentRow(exact.id));
+    try {
+      let id: string | undefined;
+      let relation: Awaited<ReturnType<DebateAI['matches']>> | undefined;
+      for (const entry of entries) {
+        relation = colorQuestion(entry.topic, query);
+        if (!relation) continue;
+        if (relation === 'opposite' && (await store.debate(entry.id))?.side === 'no') continue;
+        id = entry.id;
+        break;
+      }
+      if (!id) {
+        const viewer = viewerKey(ip, ipSecret);
+        const hour = Math.floor(now() / 3_600_000);
+        if (!await store.rate('stance-match:' + hour + ':' + viewer, (hour + 1) * 3600, 60)) return;
+        if (debateAI.select && entries.length > 1) {
+          const words = new Set(query.match(/[\p{L}\p{N}]+/gu));
+          const ranked = entries.map(entry => ({ entry, score:
+            (entry.topic.match(/[\p{L}\p{N}]+/gu) ?? []).filter(word => words.has(word)).length,
+          })).sort((a, b) => b.score - a.score).slice(0, 40);
+          const choice = await debateAI.select(ranked.map(item => item.entry.topic), query);
+          if (!choice) return;
+          id = ranked[choice.index]?.entry.id;
+          relation = choice.relation;
+        } else {
+          for (const entry of entries) {
+            relation = await debateAI.matches(entry.topic, query);
+            if (relation) { id = entry.id; break; }
+          }
+        }
+      }
+      if (!id || !relation) return;
+      const saved = activeDebate(id, await currentRow(id));
+      if (!saved || relation === true) return saved;
+      const conclusion = saved.opening.replace(/^(?:yes|no)\s*[,.:!—–-]\s*/iu, '');
+      if (relation === 'open') return { ...saved, opening: conclusion };
+      const agree = (relation === 'same') === (saved.side === 'yes');
+      return { ...saved, opening: (agree ? 'Yes. ' : 'No. ') + conclusion };
+    } catch {
+      // Profile search still works when semantic matching is temporarily unavailable.
+    }
+  }
+
   async function attach(name: string, id: unknown) {
     const body = await photos.staged(name, uploadId(id));
     if (!body) throw new ApiError(422, 'The photo upload is missing or invalid. Upload it again.');
@@ -134,26 +295,60 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
       const read = req.method === 'GET' || req.method === 'HEAD';
       const edit = new RegExp('^/api/(edit|profile)/(' + ID_PATTERN.source.slice(1, -1) + ')$').exec(path);
 
+      if (req.method === 'POST' && path === '/api/stances') return await createDebate(req, verifiedIp);
+
+      const stance = debateRoute.exec(path);
+      if (stance && ID_PATTERN.test(stance[1]) && req.method === 'POST' && url.searchParams.get('page') === '2') {
+        await getJson(req);
+        return await secondPage(stance[1]);
+      }
+      if (stance && ID_PATTERN.test(stance[1]) && req.method === 'PUT') {
+        const id = stance[1];
+        const row = await store.debate(id);
+        if (!verifyToken(req.headers.get(EDIT_HEADER), row?.tokenHash ?? fallbackDigest) || !row?.argument) {
+          throw new ApiError(403, 'Only the creator can end this debate.');
+        }
+        await store.endDebate(id, row.tokenHash);
+        return json({ status: 'debate-inactive' });
+      }
+
+      const directDebate = url.searchParams.get('debate');
+      const profileOnly = url.searchParams.get('profile') === '1';
+      if (read && (path === '/api/search' || path === '/api/preview') && !profileOnly && directDebate !== null) {
+        const debate = ID_PATTERN.test(directDebate) ? activeDebate(directDebate, await currentRow(directDebate)) : undefined;
+        if (path === '/api/preview') return preview(origin, undefined, undefined, debate ?? null);
+        return json(debate ? { status: 'debate', debate } : { status: 'debate-inactive' });
+      }
+
       if (read && ['/api/search', '/api/profile', '/api/photo', '/api/preview'].includes(path)) {
         const q = firstName(url.searchParams);
         let name: string;
-        try { name = nameInput(q); } catch (error) {
+        try { name = path === '/api/search' && !profileOnly ? nameInput(q, MAX_QUERY_LENGTH) : nameInput(q); } catch (error) {
           if (path === '/api/preview' && error instanceof ApiError) return preview(origin);
           throw error;
         }
-        const row = blockedName(name) ? undefined : await store.lookup(name);
-        const lookup = publicView(name, row);
+        const match = blockedName(name) ? { name, row: undefined } : await resolveSearch(store, name);
+        const { row } = match;
+        const lookup = publicView(match.name, row);
         if (path === '/api/preview') return preview(origin, name, lookup);
-        if (path === '/api/search' && lookup.status === 'missing') {
-          const view = url.searchParams.get('view');
-          return json(await webSearch(name, view === 'images' || view === 'books' ? view : 'all', store));
+        if (path === '/api/search' && !profileOnly && lookup.status !== 'unavailable') {
+          const debate = await matchDebate(name, verifiedIp);
+          if (debate) return json({ status: 'debate', debate });
         }
         // The editor only needs the current status. Avoid sending someone else's results.
         if (path === '/api/profile' && url.searchParams.get('check') === '1') {
           return json({ status: lookup.status });
         }
         // Search must reflect the latest committed edit, even for an already published query.
-        if (path === '/api/search') return json(lookup);
+        if (path === '/api/search') {
+          // Reserved names cannot host a parody profile, but can have ordinary web results.
+          const webOnly = blockedName(name) && !blockedText(name);
+          if (!profileOnly && (lookup.status === 'missing' || webOnly)) {
+            const results = await webSearch(name, store);
+            return json(results.length ? { status: 'web', results } : { status: 'missing' });
+          }
+          return json(lookup);
+        }
         if (path === '/api/profile') return json(lookup, 200, {
           'cache-control': lookup.status === 'missing' ? NO_CACHE : PUBLIC_CACHE,
         });
@@ -167,23 +362,27 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
 
       if (read && edit?.[1] === 'edit') {
         const { name, entry } = await authenticate(edit[2], req);
-        const response: EditProfile = { id: entry.id, name, revision: entry.revision, profile: entry.profile, photo: entry.photo?.state };
+        const response: EditProfile = {
+          id: entry.id, name, revision: entry.revision, profile: entry.profile,
+          aliases: entry.aliases, matchName: entry.matchName, photo: entry.photo?.state,
+        };
         return json(response);
       }
 
       if (req.method === 'POST' && path === '/api/profile') {
         const body = await getJson(req);
         const name = writeName(body.name);
+        const aliases = searchAliases(body.aliases ?? [], name);
         const profile = profileInput(body.profile);
         await gate(body, verifiedIp, 'create');
         const token = createToken();
         const id = randomUUID();
         const photo = body.uploadId === undefined ? undefined : await attach(name, body.uploadId);
-        const entry = { id, tokenHash: tokenHash(token), revision: 1, profile, ...(photo ? { photo } : {}) };
+        const entry: SavedProfile = { id, tokenHash: tokenHash(token), revision: 1, profile, aliases, matchName: true, ...(photo ? { photo } : {}) };
         // An ambiguous transport failure may have committed the write. Keep the file in that case.
         if (!await store.create(name, entry)) {
           await cleanup(photo?.key);
-          throw new ApiError(409, 'This search is taken or unavailable. Use your private edit link or choose another phrase.');
+          throw new ApiError(409, 'One of these phrases is already taken or unavailable. Choose another phrase.');
         }
         return json({ id, editLink: origin + '/edit/' + id + '#token=' + token }, 201);
       }
@@ -193,13 +392,14 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         const body = await getJson(req);
         if (body.revision !== entry.revision) throw new ApiError(409, 'The profile changed. Reload the editor before trying again.');
         const profile = profileInput(body.profile);
+        const aliases = searchAliases(body.aliases ?? entry.aliases ?? [], name);
         const photo = body.uploadId === undefined ? undefined : await attach(name, body.uploadId);
-        const next: SavedProfile = { ...entry, profile, revision: entry.revision + 1 };
+        const next: SavedProfile = { ...entry, profile, aliases, revision: entry.revision + 1 };
         if (photo) next.photo = photo;
         if (body.removePhoto === true && !photo) delete next.photo;
         if (!await store.update(name, entry, next)) {
           await cleanup(photo?.key);
-          throw new ApiError(409, 'The profile changed or became unavailable. Reload the editor before trying again.');
+          throw new ApiError(409, 'A phrase is taken or the search changed. Check your phrases or reload the editor.');
         }
         if (entry.photo?.key !== next.photo?.key) await cleanup(entry.photo?.key);
         return json({ revision: next.revision, photo: next.photo?.state });
@@ -209,7 +409,8 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         const body = await getJson(req);
         const name = writeName(body.name);
         const reporter = await gate(body, verifiedIp, 'report');
-        const outcome = await store.report(name, reporter);
+        const match = await resolveSearch(store, name);
+        const outcome = await store.report(match.name, reporter);
         if (outcome === 'retry') throw new ApiError(503, 'The report could not be recorded. Please retry.', 1);
         return json({ status: outcome });
       }

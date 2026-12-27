@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import sharp from 'sharp';
 import { S3Client } from '@aws-sdk/client-s3';
-import { firstName, normalizeName, searchPath } from '../packages/shared/profile';
+import { firstName, normalizeName, profilePath, searchPath } from '../packages/shared/profile';
 import { demoProfiles } from '../packages/shared/demo-profiles';
 import { BLOCKLIST_VERSION, blockedName, blockedText } from '../packages/shared/moderation';
 import { buildApi } from '../apps/api/api';
@@ -10,7 +10,11 @@ import { createToken, tokenHash, turnstile, verifyToken } from '../apps/api/auth
 import { MemoryPhotos } from '../apps/api/photos';
 import { S3Photos } from '../apps/api/s3';
 import { MemoryStore } from '../apps/api/store';
+import { randomUUID } from 'node:crypto';
+import { DEBATE_DURATION, debatePath } from '../packages/shared/debate';
 import { searchWeb } from '../apps/api/web-search';
+import { openAIDebates } from '../apps/api/debate-ai';
+import { DynamoStore } from '../apps/api/dynamo';
 import { ApiError, nameInput } from '../apps/api/validation';
 
 const origin = 'https://googule.com';
@@ -19,7 +23,7 @@ const example = {
   panel: { title: 'A Sample', description: 'Local fictional profile.' },
 };
 
-function fixture(webSearch?: Parameters<typeof buildApi>[0]['webSearch']) {
+function fixture(config: Partial<Parameters<typeof buildApi>[0]> = {}) {
   const store = new MemoryStore();
   const photos = new MemoryPhotos();
   const challenge = turnstile('test-secret', ['googule.com'], (async (_url, options) => {
@@ -31,7 +35,7 @@ function fixture(webSearch?: Parameters<typeof buildApi>[0]['webSearch']) {
     return Response.json({ success: true, hostname: 'googule.com', action: token });
   }) as typeof fetch);
   const handle = buildApi({
-    store, photos, localUploads: photos, origin, ipSecret: 'test-secret', verify: challenge, webSearch,
+    store, photos, localUploads: photos, origin, ipSecret: 'test-secret', verify: challenge, webSearch: async () => [], ...config,
   });
   function request(path: string, method = 'GET', body?: object, ip = '192.0.2.1', headers: Record<string, string> = {}) {
     return handle(new Request(origin + path, {
@@ -54,67 +58,263 @@ test('names use the first decoded q and normalize whitespace and case', () => {
   assert.throws(() => nameInput('#id:dummy'), ApiError);
 });
 
-test('only a confirmed profile miss reaches the web search provider', async () => {
-  const calls: string[] = [];
-  const { request, create } = fixture(async (query, view) => {
-    calls.push(query);
-    return { status: 'web', view, results: [], images: [] };
+const topic = 'pineapple belongs on pizza';
+const argument = { opening: 'Pineapple brings contrast to a savory pizza.', points: ['Sweetness balances a salty topping.'] };
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function stanceRequest(request: ReturnType<typeof fixture>['request'], side = 'yes') {
+  const id = randomUUID();
+  const auth = { 'x-googule-edit-token': createToken() };
+  const body = { id, topic, side, challenge: 'stance' };
+  const publish = (fields: object = {}, headers = auth) => request('/api/stances', 'POST', { ...body, ...fields }, undefined, headers);
+  const link = '/api' + debatePath(id);
+  return { id, auth, publish, link };
+}
+
+test('web results are only requested after a search misses saved content', async () => {
+  const queries: string[] = [];
+  const result = { title: 'Debate Lab', displayUrl: 'debatelab.app/', url: 'https://debatelab.app/', snippet: 'Debate practice.' };
+  const { request, create } = fixture({
+    async webSearch(query) { queries.push(query); return [result]; },
   });
   await create();
   assert.equal((await (await request('/api/search?q=a+sample')).json()).status, 'published');
-  assert.equal((await (await request('/api/search?q=taylor+swift')).json()).status, 'unavailable');
-  const web = await request('/api/search?q=HAI&q=other&view=books&oq=ignored');
-  assert.equal((await web.json()).view, 'books');
-  assert.equal(web.headers.get('cache-control'), 'no-store');
-  assert.deepEqual(calls, ['hai']);
+  assert.equal((await (await request('/api/search?q=taylor+swift')).json()).status, 'web');
+  assert.equal((await (await request('/api/profile?q=taylor+swift')).json()).status, 'unavailable');
+  assert.equal((await (await request('/api/search?q=porn')).json()).status, 'unavailable');
+  assert.deepEqual(await (await request('/api/search?q=missing&profile=1')).json(), { status: 'missing' });
+  assert.deepEqual(await (await request('/api/profile?q=missing')).json(), { status: 'missing' });
+  assert.deepEqual(await (await request('/api/search?debate=' + randomUUID())).json(), { status: 'debate-inactive' });
+  const miss = await request('/api/search?q=DEBATEABL&q=other&oq=ignored');
+  assert.deepEqual(await miss.json(), { status: 'web', results: [result] });
+  assert.equal(miss.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(queries, ['taylor swift', 'debateabl']);
 });
 
-test('Tavily uses keyless search by default, filters unsafe links and falls back at the limit', async (t) => {
-  const original = process.env.TAVILY_API_KEY;
-  delete process.env.TAVILY_API_KEY;
-  t.after(() => {
-    if (original === undefined) delete process.env.TAVILY_API_KEY;
-    else process.env.TAVILY_API_KEY = original;
-  });
-  const store = new MemoryStore();
-  const limits: number[] = [];
-  store.rate = async (_, __, limit) => { limits.push(limit); return true; };
-  const providers: string[] = [];
-  const request: typeof fetch = async (input, init) => {
+test('a failed web provider falls back to linked reference articles', async () => {
+  const calls: string[] = [];
+  const request: typeof fetch = async input => {
     const url = new URL(String(input));
-    providers.push(url.hostname);
-    const token = new Headers(init?.headers).get('Authorization');
-    if (url.hostname === 'api.tavily.com') {
-      assert.equal(token, process.env.TAVILY_API_KEY ? 'Bearer test-key' : null);
-      assert.equal(new Headers(init?.headers).get('X-Tavily-Access-Mode'), token ? null : 'keyless');
-      assert.equal(init?.method, 'POST');
-      const body = JSON.parse(String(init?.body));
-      assert.equal(body.query, 'hai & tea');
-      assert.equal(body.search_depth, 'basic');
-      assert.equal(body.auto_parameters, false);
-      return Response.json({ results: [
-        { title: 'Tea', url: 'https://example.org/tea', content: 'A guide to tea.', favicon: 'https://example.org/icon.png' },
-        { title: 'https://example.org/other', url: 'https://example.org/other' },
-        { title: 'Unsafe', url: 'javascript:alert(1)' },
-      ] });
-    }
-    assert.equal(token, null);
-    if (url.hostname === 'openlibrary.org') return Response.json({ docs: [] });
-    return Response.json({ pages: [{ key: 'Tea', title: 'Tea' }, { key: 'tea', title: 'tea' }] });
+    calls.push(url.hostname);
+    if (url.hostname === 'api.tavily.com') return Response.json({}, { status: 503 });
+    return Response.json({ pages: url.hostname === 'en.wikipedia.org'
+      ? [{ key: 'Debate', title: 'Debate', description: 'A structured discussion' }] : [] });
   };
-  const result = await searchWeb('hai & tea', 'all', store, request);
-  await searchWeb('hai & tea', 'all', store, request);
-  assert.deepEqual(limits, [30]);
-  assert.deepEqual(result.results.map(item => item.url), ['https://example.org/tea']);
-  assert.equal(result.results[0].favicon, 'https://example.org/icon.png');
-  process.env.TAVILY_API_KEY = 'test-key';
-  await searchWeb('hai & tea', 'all', store, request);
-  assert.deepEqual(limits, [30, 1000]);
-  store.rate = async () => false;
-  const fallback = await searchWeb('another query', 'all', store, request);
-  assert.equal(providers.filter(host => host === 'api.tavily.com').length, 2);
-  assert.equal(providers.filter(host => host === 'en.wikipedia.org').length, 4);
-  assert.equal(fallback.results.length, 1);
+  const results = await searchWeb('structured discussion', new MemoryStore(), request);
+  assert.deepEqual(results.map(result => result.url), ['https://en.wikipedia.org/wiki/Debate']);
+  assert.deepEqual(calls.sort(), ['api.tavily.com', 'en.wikipedia.org', 'en.wiktionary.org']);
+});
+
+test('a miss can use linked dictionary title suggestions for a near spelling', async () => {
+  const request: typeof fetch = async input => {
+    const url = new URL(String(input));
+    if (url.hostname === 'api.tavily.com') return Response.json({}, { status: 503 });
+    return Response.json({ pages: url.pathname.endsWith('/title') ?
+      [{ key: 'debatable', title: 'debatable' }] : [] });
+  };
+  const results = await searchWeb('debateabl', new MemoryStore(), request);
+  assert.deepEqual(results.map(result => result.url), ['https://en.wiktionary.org/wiki/debatable']);
+});
+
+test('verified For and Against debates are published once and reused across browsers and rewordings', async () => {
+  const rewordings = ['should pineapple go on pizza?', 'is pineapple a good pizza topping?', 'does pineapple ruin pizza?'];
+  const generated: string[] = [];
+  const webQueries: string[] = [];
+  const webResult = { title: 'Pineapple', displayUrl: 'en.wikipedia.org/wiki/Pineapple',
+    url: 'https://en.wikipedia.org/wiki/Pineapple', snippet: 'A tropical fruit.' };
+  const { create, request } = fixture({
+    async webSearch(query) { webQueries.push(query); return [webResult]; },
+    debateAI: {
+      async generate(value, side) {
+        assert.equal(value, topic);
+        generated.push(side);
+        return side === 'yes' ? argument : { opening: 'Choose toppings that keep pizza savory.', points: [] };
+      },
+      async matches(value, query) {
+        assert.equal(value, topic);
+        return rewordings.includes(query);
+      },
+    },
+  });
+  const positive = stanceRequest(request);
+  const negative = stanceRequest(request, 'no');
+  assert.equal((await positive.publish({ challenge: 'create' })).status, 403);
+  assert.deepEqual(await (await request(positive.link)).json(), { status: 'debate-inactive' });
+  const forPost = await positive.publish();
+  assert.equal(forPost.status, 201);
+  const forResult = await forPost.json();
+  assert.deepEqual(await (await positive.publish({ challenge: 'expired' })).json(), forResult);
+  assert.equal((await positive.publish({ side: 'no' })).status, 409);
+  const secondBrowser = await request(positive.link, 'GET', undefined, '192.0.2.2');
+  assert.deepEqual(await secondBrowser.json(), forResult);
+  assert.equal(secondBrowser.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(Object.keys(forResult.debate).sort(), ['expiresAt', 'id', 'opening', 'points', 'side', 'topic']);
+
+  for (const query of [topic, ...rewordings]) {
+    const response = await request('/api/search?' + new URLSearchParams({ q: query }));
+    assert.deepEqual(await response.json(), forResult);
+  }
+  const unrelated = '/api/search?' + new URLSearchParams({ q: 'is pineapple healthy?', active: positive.id });
+  assert.deepEqual(await (await request(unrelated)).json(), { status: 'web', results: [webResult] });
+  assert.deepEqual(webQueries, ['is pineapple healthy?']);
+  await create('is pineapple healthy?');
+  assert.equal((await (await request(unrelated)).json()).status, 'published');
+  await create(topic);
+  assert.deepEqual(await (await request('/api' + searchPath(topic) + '&active=' + positive.id)).json(), forResult);
+  assert.equal((await (await request('/api' + profilePath(topic) + '&active=' + positive.id)).json()).status, 'published');
+  const preview = await request(positive.link.replace('/api/search?', '/api/preview?'));
+  assert.equal(preview.headers.get('cache-control'), 'no-store');
+  assert.match(await preview.text(), /pineapple belongs on pizza · For · Googule/);
+  const againstPost = await negative.publish();
+  assert.equal(againstPost.status, 201);
+  const against = await againstPost.json();
+  assert.equal(against.debate.side, 'no');
+  assert.notEqual(forResult.debate.opening, against.debate.opening);
+  assert.deepEqual(await (await request(positive.link)).json(), { status: 'debate-inactive' });
+  assert.equal((await positive.publish()).status, 410);
+  const query = '/api' + searchPath(topic);
+  assert.deepEqual(await (await request(query, 'GET', undefined, '192.0.2.3')).json(), against);
+  assert.deepEqual(await (await request(query + '&active=' + positive.id)).json(), against);
+  assert.deepEqual(generated, ['yes', 'no']);
+});
+
+test('debate expiry starts after generation and is enforced to the millisecond', async () => {
+  let now = 1_800_000_000_100;
+  const { request } = fixture({
+    now: () => now,
+    debateAI: {
+      async generate() { now += 2_345; return argument; },
+      async matches() { return true; },
+    },
+  });
+  const debate = stanceRequest(request);
+  const created = await (await debate.publish()).json();
+  assert.equal(created.debate.expiresAt, now + DEBATE_DURATION);
+  now = created.debate.expiresAt - 1;
+  assert.deepEqual(await (await request(debate.link)).json(), created);
+  assert.deepEqual(await (await debate.publish()).json(), created);
+  now++;
+  assert.deepEqual(await (await request(debate.link)).json(), { status: 'debate-inactive' });
+  assert.deepEqual(await (await request('/api/search?q=pizza&active=' + debate.id)).json(), { status: 'missing' });
+  assert.equal((await debate.publish()).status, 410);
+});
+
+test('only the creator can end a debate, including before an in-flight match returns', async () => {
+  const entered = deferred<void>();
+  const matched = deferred<boolean>();
+  const { request } = fixture({ debateAI: {
+    async generate() { return argument; },
+    async matches() { entered.resolve(); return matched.promise; },
+  } });
+  const debate = stanceRequest(request);
+  await debate.publish();
+  const end = '/api/stances/' + debate.id;
+  assert.equal((await request(end, 'PUT', {})).status, 403);
+  const search = request('/api/search?q=pizza&active=' + debate.id);
+  await entered.promise;
+  assert.equal((await request(end, 'PUT', {}, undefined, debate.auth)).status, 200);
+  assert.equal((await request(end, 'PUT', {}, undefined, debate.auth)).status, 200);
+  matched.resolve(true);
+  assert.deepEqual(await (await search).json(), { status: 'missing' });
+  assert.deepEqual(await (await request(debate.link)).json(), { status: 'debate-inactive' });
+});
+
+test('concurrent creation and OpenAI failure never expose an unfinished debate', async () => {
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  let calls = 0;
+  const { request } = fixture({ debateAI: {
+    async generate() {
+      if (++calls === 1) {
+        entered.resolve();
+        await release.promise;
+        throw new Error('OpenAI failed');
+      }
+      return argument;
+    },
+    async matches() { throw new Error('OpenAI failed'); },
+  } });
+  const debate = stanceRequest(request);
+  const first = debate.publish();
+  await entered.promise;
+  assert.equal((await debate.publish()).status, 409);
+  assert.deepEqual(await (await request(debate.link)).json(), { status: 'debate-inactive' });
+  release.resolve();
+  assert.equal((await first).status, 503);
+  assert.deepEqual(await (await request(debate.link)).json(), { status: 'debate-inactive' });
+  assert.equal((await debate.publish()).status, 201);
+  assert.equal((await debate.publish()).status, 200);
+  assert.deepEqual(await (await request('/api/search?q=pizza&active=' + debate.id)).json(), { status: 'missing' });
+  assert.equal(calls, 2);
+});
+
+test('the OpenAI adapter requests structured responses and rejects refusals', async (t) => {
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = 'test-key';
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previous;
+  });
+  const ai = openAIDebates(async (url, init) => {
+    assert.equal(url, 'https://api.openai.com/v1/responses');
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer test-key');
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.store, false);
+    assert.equal(body.text.format.strict, true);
+    const content = body.text.format.name === 'debate_argument' ?
+      { type: 'output_text', text: JSON.stringify(argument) } : { type: 'refusal', refusal: 'Refused.' };
+    return Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [content] }] });
+  });
+  assert.deepEqual(await ai.generate(topic, 'yes'), argument);
+  await assert.rejects(ai.matches(topic, 'pizza'), /refused/);
+});
+
+const stageTable = process.env.GOOGULE_DYNAMO_TEST_TABLE;
+test('the staging table persists profiles, debate reservations, expiry and early ending', { skip: !stageTable }, async () => {
+  const store = new DynamoStore(stageTable!);
+  let now = Date.now();
+  let failNext = false;
+  const { request: handle } = fixture({
+    store, now: () => now, debateAI: {
+      async generate() {
+        if (failNext) { failNext = false; throw new Error('Simulated OpenAI failure'); }
+        return argument;
+      },
+      async matches() { return true; },
+    },
+  });
+  const ip = '2001:db8::' + randomUUID().slice(0, 4);
+  const request: typeof handle = (path, method, body, _ip, headers) => handle(path, method, body, ip, headers);
+  const name = 'stage smoke ' + randomUUID();
+  const result = await request('/api/profile', 'POST', { name, challenge: 'create', profile: example });
+  assert.equal(result.status, 201);
+  const { id, editLink } = await result.json();
+  const token = new URLSearchParams(new URL(editLink).hash.slice(1)).get('token')!;
+  assert.equal((await request('/api/profile/' + id, 'PUT', { revision: 1, profile: example }, undefined, {
+    'x-googule-edit-token': token,
+  })).status, 200);
+  assert.equal((await (await request('/api' + profilePath(name))).json()).status, 'published');
+
+  const debate = stanceRequest(request, 'no');
+  const results = await Promise.all([debate.publish(), debate.publish()]);
+  assert.equal(results.filter(({ status }) => status === 201).length, 1, (await Promise.all(results.map(response => response.clone().text()))).join(', '));
+  const saved = await (await request(debate.link)).json();
+  assert.equal(saved.debate.side, 'no');
+  assert.deepEqual(await (await debate.publish()).json(), saved);
+  const ending = stanceRequest(request);
+  failNext = true;
+  assert.equal((await ending.publish()).status, 503);
+  assert.deepEqual(await (await request(ending.link)).json(), { status: 'debate-inactive' });
+  assert.equal((await ending.publish()).status, 201);
+  assert.equal((await request('/api/stances/' + ending.id, 'PUT', {}, undefined, ending.auth)).status, 200);
+  assert.deepEqual(await (await request(ending.link)).json(), { status: 'debate-inactive' });
+  now = saved.debate.expiresAt;
+  assert.deepEqual(await (await request(debate.link)).json(), { status: 'debate-inactive' });
 });
 
 test('the Maple Quill demo can be published and found by name', async () => {
@@ -204,6 +404,61 @@ test('the editor checks a normalized phrase and searches see edits immediately',
   assert.equal((await search.json()).profile.results[0].snippet, 'A split bun. A filling.');
 });
 
+test('natural questions and keywords resolve to one search without swallowing negation or other topics', async () => {
+  const { request, create } = fixture();
+  const lookup = async (query: string) => (await request('/api' + searchPath(query))).json();
+  assert.equal((await create('Is a hot dog a sandwich?')).status, 201);
+  for (const query of ['hot dog sandwich', 'Do hot dogs count as sandwiches?', 'Hot dogs are sandwiches', 'Is a hot dog considered a sandwich?']) {
+    assert.deepEqual(await lookup(query), { status: 'published', hasPhoto: false, profile: example });
+  }
+  for (const query of ['hot dog', 'hot dog sandwich recipe', 'Is a hot dog not a sandwich?']) {
+    assert.equal((await lookup(query)).status, 'missing');
+  }
+  assert.equal((await create('Hot dogs are sandwiches')).status, 409);
+  assert.equal((await create('Is a hot dog not a sandwich?')).status, 201);
+});
+
+test('alternate phrases are private, editable and reserved atomically with the search', async () => {
+  const { request, create } = fixture();
+  const lookup = async (query: string) => (await request('/api/profile?' + new URLSearchParams({ q: query }))).json();
+  const created = await (await create('Is a hot dog a sandwich?', { aliases: ['Frankfurter sandwich'] })).json();
+  const token = new URLSearchParams(new URL(created.editLink).hash.slice(1)).get('token')!;
+  const auth = { 'x-googule-edit-token': token };
+  const edit = (aliases: string[]) => request('/api/profile/' + created.id, 'PUT', { revision: 1, profile: example, aliases }, undefined, auth);
+  assert.deepEqual((await (await request('/api/edit/' + created.id, 'GET', undefined, undefined, auth)).json()).aliases, ['frankfurter sandwich']);
+  assert.deepEqual(await lookup('Are frankfurters sandwiches?'), { status: 'published', hasPhoto: false, profile: example });
+  assert.equal((await create('Other topic', { aliases: ['Is a frankfurter a sandwich?'] })).status, 409);
+  assert.equal((await lookup('Other topic')).status, 'missing');
+  assert.equal((await edit(['Taylor Swift'])).status, 422);
+  assert.equal((await edit(['Sausage in a bun'])).status, 200);
+  assert.equal((await lookup('Frankfurter sandwich')).status, 'missing');
+  assert.equal((await lookup('Sausage in a bun')).status, 'published');
+  for (const ip of ['192.0.2.1', '192.0.2.2', '192.0.2.3']) {
+    await request('/api/report', 'POST', { name: 'Sausage in a bun', challenge: 'report' }, ip);
+  }
+  assert.equal((await lookup('hot dog sandwich')).status, 'unavailable');
+});
+
+test('legacy exact matches stay editable when a new search claims their keyword form', async () => {
+  const { request, create, store } = fixture();
+  const name = 'is a hot dog a sandwich?';
+  const id = '00000000-0000-4000-8000-000000000001';
+  const token = createToken();
+  await store.create(name, { id, tokenHash: tokenHash(token), revision: 1, profile: example });
+  const other = { results: [{ ...example.results[0], title: 'Sandwich debate' }] };
+  assert.equal((await create('hot dog sandwich', { profile: other })).status, 201);
+  const update = await request('/api/profile/' + id, 'PUT', {
+    revision: 1, profile: example, aliases: ['Is a sausage roll a sandwich?'],
+  }, undefined, { 'x-googule-edit-token': token });
+  assert.equal(update.status, 200);
+  for (const query of [name, 'sausage roll sandwich']) {
+    const match = await request('/api' + searchPath(query));
+    assert.deepEqual((await match.json()).profile, example);
+  }
+  const match = await request('/api' + searchPath('hot dog sandwich'));
+  assert.deepEqual((await match.json()).profile, other);
+});
+
 test('Turnstile rejects expired, invalid and wrong-action challenges', async () => {
   const { request, create } = fixture();
   for (const challenge of ['expired', 'invalid', 'report']) {
@@ -236,7 +491,7 @@ test('three distinct reports hide names with or without a profile and their prev
     assert.match(before.headers.get('x-robots-tag')!, /noindex/);
     const beforeHtml = await before.text();
     assert.match(beforeHtml, name === 'a sample' ? /Details &lt; &amp; &quot;notes&quot;/ : /generated sample/);
-    if (name !== 'a sample') assert.match(beforeHtml, /Open this search to see web results on Googule/);
+    if (name !== 'a sample') assert.match(beforeHtml, /Open this search on Googule/);
     const report = (ip: string, spoofed: string) => request('/api/report', 'POST', { name, challenge: 'report' }, ip, {
       'x-googule-viewer-ip': spoofed, 'x-forwarded-for': spoofed,
     });
@@ -298,4 +553,161 @@ test('S3 presigned PUT binds length, media type, single-write precondition and o
   assert.equal(parsed.searchParams.get('X-Amz-SignedHeaders'), 'content-length;content-type;host;if-none-match');
   assert.ok(parsed.pathname.startsWith('/uploads/staging/') && parsed.pathname.endsWith('/' + id + '.webp'));
   assert.deepEqual(headers, { 'content-type': 'image/webp', 'if-none-match': '*' });
+});
+
+test('long web queries reach search intact while profile writes keep their limit', async () => {
+  const query = 'a longer question about the history of the first public libraries in the united states and europe';
+  const queries: string[] = [];
+  const { request, create } = fixture({
+    async webSearch(value) { queries.push(value); return []; },
+  });
+  assert.equal((await request('/api' + searchPath(query))).status, 200);
+  assert.deepEqual(queries, [query]);
+  assert.equal((await create(query)).status, 400);
+  assert.equal((await request('/api/search?q=' + 'a'.repeat(257))).status, 400);
+});
+
+test('concurrent queries share provider calls and retain valid results beside malformed rows', async () => {
+  const store = new MemoryStore();
+  let calls = 0;
+  const fetcher: typeof fetch = async input => {
+    calls++;
+    const url = new URL(String(input));
+    if (url.hostname === 'api.tavily.com') return Response.json({ results: [
+      null, { title: 2 }, { title: 'Bad', url: 'javascript:alert(1)' },
+      { title: 'Guide', url: 'https://guide.example/topic', content: 'Useful guide' },
+    ] });
+    return Response.json({ pages: [null, { key: 'Topic', title: 'An article' }] });
+  };
+  const search = () => searchWeb('some unique topic', store, fetcher);
+  const [one, two] = await Promise.all([search(), search()]);
+  assert.deepEqual(one, two);
+  assert.deepEqual(one.map(item => item.title), ['Guide', 'An article']);
+  assert.deepEqual(await search(), one);
+  assert.equal(calls, 3);
+});
+
+test('a plain question inversion reuses the debate even during a matcher outage', async () => {
+  let calls = 0;
+  const { request } = fixture({ debateAI: {
+    async generate() { return argument; },
+    async matches() { calls++; throw new Error('unavailable'); },
+  } });
+  const debate = stanceRequest(request);
+  const saved = await (await debate.publish({ topic: 'pineapples are spicy' })).json();
+  const search = async (q: string) => (await request('/api/search?' + new URLSearchParams({ q, active: debate.id }))).json();
+  assert.equal(saved.status, 'debate');
+  assert.deepEqual(await search('Are pineapples spicy?'), saved);
+  assert.deepEqual(await search('Pineapples are spicy!'), saved);
+  assert.equal(calls, 0);
+  assert.deepEqual(await search('Are pineapples healthy?'), { status: 'missing' });
+  assert.equal(calls, 1);
+});
+
+test('color questions recover typos and answer alternatives without regenerating', async () => {
+  const opening = 'The pineapple is blue. Imagine it reflecting a blue stage light.';
+  const { request } = fixture({ debateAI: {
+    async generate() { return { opening, points: [] }; },
+    async matches() { return false; },
+  } });
+  const debate = stanceRequest(request);
+  const original = await (await debate.publish({ topic: 'color of the pineapple is blue' })).json();
+  const search = async (q: string) => (await request('/api/search?' + new URLSearchParams({ q, active: debate.id }))).json();
+  for (const [q, prefix] of [['what is the colar of the pineaple', ''], ['are pinepllats yellow?', 'No. '], ['are pineapples blue?', 'Yes. ']]) {
+    const result = await search(q);
+    assert.equal(result.debate?.opening, prefix + opening);
+    assert.equal(result.debate.expiresAt, original.debate.expiresAt);
+  }
+  assert.equal((await search('are pineapples ripe?')).status, 'missing');
+  assert.equal((await search('are lemons yellow?')).status, 'missing');
+  assert.deepEqual(await (await request(debate.link)).json(), original);
+});
+
+test('six more stories are generated only on demand and shared across readers', async () => {
+  const stories = (page: number) => Array.from({ length: 6 }, (_, i) => ({
+    title: 'Example ' + page + '-' + i, snippet: 'An illustrative example.',
+  }));
+  let calls = 0;
+  const { request } = fixture({ debateAI: {
+    async generate() { return { opening: 'A simple example.', points: [], stories: stories(1) }; },
+    async more() { calls++; return stories(2); },
+    async matches() { return false; },
+  } });
+  const debate = stanceRequest(request);
+  assert.equal((await debate.publish()).status, 201);
+  const first = async () => (await (await request(debate.link)).json()).debate.stories;
+  assert.deepEqual(await first(), stories(1));
+  assert.equal(calls, 0);
+  const path = '/api/stances/' + debate.id;
+  const second = () => request(path + '?page=2', 'POST', {});
+  const readers = await Promise.all([second(), second()]);
+  assert.ok(readers.some(response => response.status === 200));
+  assert.ok(readers.every(response => [200, 202].includes(response.status)));
+  assert.deepEqual(await (await second()).json(), { stories: stories(2) });
+  assert.deepEqual(await first(), stories(1));
+  assert.equal(calls, 1);
+  await request(path, 'PUT', {}, undefined, debate.auth);
+  assert.equal((await second()).status, 410);
+});
+
+
+test('a failed replacement preserves the current debate and a successful one invalidates in-flight matches', async () => {
+  const entered = deferred<void>();
+  const matching = deferred<boolean>();
+  let fail = false;
+  const { request } = fixture({ debateAI: {
+    async generate() { if (fail) throw new Error('offline'); return argument; },
+    async matches() { entered.resolve(); return matching.promise; },
+  } });
+  const first = stanceRequest(request);
+  const second = stanceRequest(request);
+  const original = await (await first.publish()).json();
+  const replacement = { topic, side: 'no' };
+  fail = true;
+  assert.equal((await second.publish(replacement)).status, 503);
+  assert.deepEqual(await (await request('/api' + searchPath(topic))).json(), original);
+  const pending = request('/api/search?q=pizza');
+  await entered.promise;
+  fail = false;
+  const next = await (await second.publish(replacement)).json();
+  matching.resolve(true);
+  assert.equal((await (await pending).json()).status, 'missing');
+  assert.equal((await request('/api/stances/' + first.id + '?page=2', 'POST', {})).status, 410);
+  await request('/api/stances/' + first.id, 'PUT', {}, undefined, first.auth);
+  assert.deepEqual(await (await request('/api' + searchPath(replacement.topic))).json(), next);
+  await request('/api/stances/' + second.id, 'PUT', {}, undefined, second.auth);
+  assert.equal((await (await request('/api' + searchPath(topic))).json()).status, 'missing');
+});
+
+test('global debates coexist and only the matching topic is replaced or ended', async () => {
+  let now = Date.now();
+  let selections = 0;
+  const { request } = fixture({ now: () => now, debateAI: {
+    async generate(topic) { return { opening: topic, points: [] }; },
+    async matches() { return false; },
+    async select(topics, query) {
+      selections++;
+      if (query === 'do pineapples taste hot?') return { index: topics.indexOf('pineapples are spicy'), relation: 'same' };
+    },
+  } });
+  const color = stanceRequest(request);
+  const taste = stanceRequest(request);
+  const purple = stanceRequest(request);
+  const search = async (q: string) => (await request('/api' + searchPath(q), 'GET', undefined, '192.0.2.88')).json();
+  await Promise.all([color.publish({ topic: 'color of the pineapple is blue' }), taste.publish({ topic: 'pineapples are spicy' })]);
+  assert.equal((await search('are pineapples spicy?')).debate.id, taste.id);
+  assert.equal((await search('are pinepllats yellow?')).debate.id, color.id);
+  assert.equal(selections, 0);
+  now += 1000;
+  await purple.publish({ topic: 'pineapples are purple' });
+  assert.equal((await search('what is the colar of the pineaple')).debate.id, purple.id);
+  assert.equal((await search('do pineapples taste hot?')).debate.id, taste.id);
+  assert.equal(selections, 1);
+  assert.equal((await (await request(color.link)).json()).status, 'debate-inactive');
+  assert.equal((await (await request(taste.link)).json()).debate.id, taste.id);
+  now += DEBATE_DURATION - 1000;
+  assert.equal((await (await request(taste.link)).json()).status, 'debate-inactive');
+  assert.equal((await search('are pineapples blue?')).debate.id, purple.id);
+  await request('/api/stances/' + purple.id, 'PUT', {}, undefined, purple.auth);
+  assert.equal((await search('are pineapples blue?')).status, 'missing');
 });

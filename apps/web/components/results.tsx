@@ -2,6 +2,11 @@ import { ChevronDown, Globe, Search } from 'lucide-react';
 import { useState } from 'react';
 import { MAX_NAME_LENGTH, searchPath, type Panel, type PanelFact, type Profile, type Result } from '../../../packages/shared/profile';
 
+const referenceNames = new Map([
+  ['en.wikipedia.org', 'Wikipedia'],
+  ['en.wiktionary.org', 'Wiktionary'],
+]);
+
 const demoSources = new Map([
   ['cloud-atlas.example', { name: 'Cloud Atlas', favicon: '/source-favicons/cloud-atlas.png' }],
   ['field-notes.example', { name: 'Field Notes', favicon: '/source-favicons/field-notes.png' }],
@@ -15,9 +20,12 @@ function ResultSource({ displayUrl, favicon }: { displayUrl: string; favicon?: s
   const parts = displayUrl.trim().replace(/^https?:\/\//i, '').split(/[/?#]/);
   const site = parts[0].toLowerCase().replace(/^www\./, '').replace(/:\d+$/, '').replace(/\.$/, '');
   const source = demoSources.get(site);
+  const reference = referenceNames.get(site);
+  const path = parts.filter(Boolean).map((part, index) =>
+    reference && index > 0 ? part.replaceAll('_', ' ') : part);
   const icon = source?.favicon ?? favicon;
   const hue = Array.from(site).reduce((value, letter) => (value * 31 + (letter.codePointAt(0) ?? 0)) % 360, 0);
-  const monogram = Array.from(site.split('.')[0].replace(/[^\p{L}\p{N}]/gu, '').toUpperCase()).slice(0, 2).join('');
+  const monogram = reference ? reference[0] : Array.from(site.split('.')[0].replace(/[^\p{L}\p{N}]/gu, '').toUpperCase()).slice(0, 2).join('');
 
   return <div className="result-source">
     <span className="source-mark" aria-hidden="true"
@@ -27,8 +35,8 @@ function ResultSource({ displayUrl, favicon }: { displayUrl: string; favicon?: s
         : monogram || <Globe size={14} />}
     </span>
     <span className="source-text">
-      <span className="source-name">{source?.name ?? parts[0]}</span>
-      <span className="display-url">{parts.filter(Boolean).join(' › ')}</span>
+      <span className="source-name">{source?.name ?? reference ?? parts[0]}</span>
+      <span className="display-url">{path.join(' › ')}</span>
     </span>
   </div>;
 }
@@ -47,10 +55,10 @@ export function ResultCards({ results, start = 0, query = '' }: { results: Resul
       <h3 className="result-title">{result.url
         ? <a href={result.url} target="_blank" rel="noopener noreferrer">{result.title}</a>
         : <span>{result.title}</span>}</h3>
-      <p className="result-snippet">
+      {(result.date || result.snippet.trim() !== result.title.trim()) && <p className="result-snippet">
         {result.date && <><time dateTime={result.date}>{result.date}</time> — </>}
         {highlightTerms(result.snippet, terms)}
-      </p>
+      </p>}
     </li>)}
   </ol>;
 }
@@ -113,6 +121,10 @@ export function PeopleAlsoAsk({ panel, results }: { panel?: Panel; results: Resu
   if (lead && lead.snippet !== panel?.description) {
     questions.push({ question: 'Where can I learn more?', answer: lead.snippet, source: lead.title, url: lead.url });
   }
+  return <QuestionList questions={questions} />;
+}
+
+export function QuestionList({ questions }: { questions: { question: string; answer: string; source?: string; url?: string }[] }) {
   if (!questions.length) return null;
 
   return <section className="paa" aria-labelledby="people-also-ask">

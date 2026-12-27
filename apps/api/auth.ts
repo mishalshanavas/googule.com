@@ -26,7 +26,7 @@ export function viewerKey(ip: string | undefined, secret: string) {
   return createHmac('sha256', secret).update(canonical).digest('hex');
 }
 
-export type Action = 'create' | 'report' | 'upload';
+export type Action = 'create' | 'report' | 'upload' | 'stance';
 export type VerifyChallenge = (token: string, ip: string, action: Action) => Promise<void>;
 
 export function turnstile(secret: string, hosts: string[], fetcher = fetch): VerifyChallenge {

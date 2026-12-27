@@ -1,5 +1,6 @@
 import { ChevronDown, Sparkles } from 'lucide-react';
-import { RESULT_CATEGORIES, isResultCategory, searchPath, webViews, type Result, type ResultCategory } from '../../../packages/shared/profile';
+import { useEffect, useRef } from 'react';
+import { RESULT_CATEGORIES, isResultCategory, profilePath, type Result, type ResultCategory } from '../../../packages/shared/profile';
 
 type SearchView = 'all' | 'images' | ResultCategory;
 
@@ -21,41 +22,59 @@ export function selectResults(results: Result[], view: SearchView, newest: boole
 }
 
 export function searchViewPath(name: string, view: SearchView, newest: boolean) {
-  return searchPath(name) + (view === 'all' ? '' : '&view=' + view) + (newest ? '&sort=newest' : '');
+  return profilePath(name) + (view === 'all' ? '' : '&view=' + view) + (newest ? '&sort=newest' : '');
 }
 
-export function SearchNavigation({ name, view, newest, web = false, onAsk, askOpen }: {
-  name: string; view: SearchView; newest: boolean; web?: boolean; onAsk?: () => void; askOpen?: boolean;
+export function SearchNavigation({ name, view, newest, onAsk, askOpen }: {
+  name: string; view: SearchView; newest: boolean; onAsk?: () => void; askOpen?: boolean;
 }) {
+  const track = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = track.current;
+    const active = row?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!row || !active || !matchMedia('(max-width: 720px)').matches) return;
+    function reveal() {
+      if (!row || !active) return;
+      const visible = row.getBoundingClientRect();
+      const tab = active.getBoundingClientRect();
+      if (tab.left < visible.left) row.scrollLeft += Math.floor(tab.left - visible.left);
+      if (tab.right > visible.right) row.scrollLeft += Math.ceil(tab.right - visible.right);
+    }
+    reveal();
+    let current = true;
+    void document.fonts.ready.then(() => { if (current) reveal(); });
+    return () => { current = false; };
+  }, [name, view]);
+
+  const tabs = [...mainViews, ...moreViews];
   return <nav className="search-tabs" aria-label="Search sections">
-    {onAsk && <button type="button" className="search-tab ai-tab" aria-expanded={askOpen}
-      aria-controls={askOpen ? 'profile-ask' : undefined} onClick={onAsk}>
-      <Sparkles size={15} aria-hidden="true" /> AI Mode
-    </button>}
-    <div className="search-tabs-track">
-      {(web ? webViews : mainViews).map((section) => <a key={section} className="search-tab" href={searchViewPath(name, section, !web && newest)}
+    <div className="search-tabs-track" ref={track}>
+      {onAsk && <button type="button" className="search-tab ai-tab" aria-expanded={askOpen}
+        aria-controls={askOpen ? 'profile-ask' : undefined} onClick={onAsk}>
+        <Sparkles size={15} aria-hidden="true" /> AI Mode
+      </button>}
+      {tabs.map((section) => <a key={section} className={'search-tab' + (section === 'news' || section === 'books' ? ' mobile-section' : '')}
+        href={searchViewPath(name, section, newest)}
         aria-current={view === section ? 'page' : undefined}>{viewLabels[section]}</a>)}
     </div>
-    {!web && <>
-      <details className="search-menu" name="search-controls">
-        <summary className="search-tab" data-active={view === 'news' || view === 'books' || undefined}
-          data-compact-active={view !== 'all' && view !== 'images' || undefined}>
-          More<ChevronDown aria-hidden="true" size={14} />
-        </summary>
-        <div className="search-menu-links">
-          {compactViews.map((section) => <a key={section}
-            className={section === 'news' || section === 'books' ? undefined : 'narrow-tab'}
-            href={searchViewPath(name, section, newest)}
-            aria-current={view === section ? 'page' : undefined}>{viewLabels[section]}</a>)}
-        </div>
-      </details>
-      <details className="search-menu search-tools" name="search-controls">
-        <summary className="search-tab" data-active={newest || undefined}>Tools<ChevronDown aria-hidden="true" size={14} /></summary>
-        <div className="search-menu-links">
-          <a href={searchViewPath(name, view, false)} aria-current={!newest ? 'true' : undefined}>Default order</a>
-          <a href={searchViewPath(name, view, true)} aria-current={newest ? 'true' : undefined}>Newest first</a>
-        </div>
-      </details>
-    </>}
+    <details className="search-menu search-more" name="search-controls">
+      <summary className="search-tab" data-active={view === 'news' || view === 'books' || undefined}
+        data-compact-active={view !== 'all' && view !== 'images' || undefined}>
+        More<ChevronDown aria-hidden="true" size={14} />
+      </summary>
+      <div className="search-menu-links">
+        {compactViews.map((section) => <a key={section}
+          className={section === 'news' || section === 'books' ? undefined : 'narrow-tab'}
+          href={searchViewPath(name, section, newest)}
+          aria-current={view === section ? 'page' : undefined}>{viewLabels[section]}</a>)}
+      </div>
+    </details>
+    <details className="search-menu search-tools" name="search-controls">
+      <summary className="search-tab" data-active={newest || undefined}>Tools<ChevronDown aria-hidden="true" size={14} /></summary>
+      <div className="search-menu-links">
+        <a href={searchViewPath(name, view, false)} aria-current={!newest ? 'true' : undefined}>Default order</a>
+        <a href={searchViewPath(name, view, true)} aria-current={newest ? 'true' : undefined}>Newest first</a>
+      </div>
+    </details>
   </nav>;
 }

@@ -3,63 +3,91 @@
 import { useRef, useState } from 'react';
 import { Search as SearchIcon, X } from 'lucide-react';
 import { MAX_NAME_LENGTH, normalizeName, searchSubmissionPath } from '../../../packages/shared/profile';
+import { MAX_QUERY_LENGTH, debateCommand } from '../../../packages/shared/debate';
+import { DebatePublish } from './debate';
 import { SearchInputTools } from './search-input-tools';
-import { ProfileAsk } from './profile-ask';
 
-export function Brand({ size = 'header' }: { size?: 'home' | 'header' | 'compact' }) {
+export function Brand({ size = 'header' }: { size?: 'home' | 'header' }) {
   return <a className={'wordmark wordmark-' + size} href="/" aria-label="Googule home">
-    {size !== 'home' && <span className="brand-mark" aria-hidden="true">G</span>}
-    {size !== 'compact' && <span aria-hidden="true">{size === 'home' ? 'Googule' : 'oogule'}</span>}
+    <span aria-hidden="true">Goog<span className="brand-accent">u</span>le</span>
   </a>;
-}
-
-export function Rail() {
-  return <aside className="rail" aria-label="Googule shortcuts">
-    <a className="rail-btn" href="/" aria-label="Googule home" title="Home">
-      <span className="rail-g" aria-hidden="true">G</span>
-    </a>
-    <a className="rail-btn" href="/create" aria-label="Create a search" title="Create a search">
-      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg>
-    </a>
-    <a className="rail-btn rail-settings" href="/search" aria-label="Open a search page" title="Search">
-      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14"/></svg>
-    </a>
-  </aside>;
 }
 
 export function SearchBox({ initial = '', home = false, inputId, onAsk, askOpen = false }: {
   initial?: string; home?: boolean; inputId?: string; onAsk?: () => void; askOpen?: boolean;
 }) {
   const [name, setName] = useState(initial);
-  const [demoOpen, setDemoOpen] = useState(false);
+  const [debate, setDebate] = useState<ReturnType<typeof debateCommand>>();
+  const [inputError, setInputError] = useState('');
+  const [chooseSide, setChooseSide] = useState('');
+  function changeQuery(value: string) {
+    setName(value);
+    setInputError('');
+    setChooseSide('');
+  }
   const input = useRef<HTMLInputElement>(null);
   const hasName = !!normalizeName(name);
   return <>
     <form className={home ? 'home-form' : 'search-form'} action="/search" method="get" role="search"
       onSubmit={(event) => {
         event.preventDefault();
-        if (hasName) window.location.assign(searchSubmissionPath(name));
+        if (debate) return;
+        const command = debateCommand(name);
+        const undecided = /^set\s*:\s*(.*)$/u.exec(normalizeName(name));
+        if (!hasName) {
+          setInputError('Enter a search phrase.');
+        } else if (!command && undecided) {
+          if (!undecided[1] || undecided[1].length > MAX_NAME_LENGTH) {
+            setInputError('Enter a debate topic of up to 80 characters.');
+          } else {
+            setChooseSide(undecided[1]);
+          }
+        } else if (command) {
+          if (!command.topic || command.topic.length > MAX_NAME_LENGTH) {
+            setInputError('Enter a debate topic of up to 80 characters after the command.');
+            return;
+          }
+          setDebate(command);
+        } else if (normalizeName(name).length > MAX_QUERY_LENGTH) {
+          setInputError('Enter a search phrase of up to 256 characters.');
+        } else {
+          window.location.assign(searchSubmissionPath(name));
+        }
       }}>
-      <div className="search-field">
+      <div className="search-field" inert={!!debate}>
         <button className="search-submit" aria-label="Search"><SearchIcon size={20} aria-hidden="true" /></button>
-        <input ref={input} id={inputId} aria-label="Search" name="q" value={name} onChange={(event) => setName(event.target.value)}
-          placeholder="Search for a name, question or keyword" maxLength={MAX_NAME_LENGTH} required autoComplete="off" autoFocus={home} />
+        <input ref={input} id={inputId} aria-label="Search" name="q" value={name} onChange={(event) => changeQuery(event.target.value)}
+          placeholder="Search Googule" maxLength={MAX_QUERY_LENGTH} required autoComplete="off" enterKeyHint="search" />
         {name && <button type="button" className="clear-search" aria-label="Clear search" onClick={() => {
-          setName('');
+          changeQuery('');
           input.current?.focus();
         }}>
           <X size={19} strokeWidth={2.5} aria-hidden="true" />
         </button>}
-        <SearchInputTools onAsk={home ? () => setDemoOpen((open) => !open) : onAsk}
-          askOpen={home ? demoOpen : askOpen} onText={(text) => {
-          setName(text);
+        <SearchInputTools onAsk={onAsk}
+          askOpen={askOpen} onText={(text) => {
+          changeQuery(text);
           input.current?.focus();
         }} />
       </div>
-      {home && !demoOpen && <div className="home-actions">
+      {home && !debate && !chooseSide && <div className="home-actions">
         <button className="home-btn">Googule Search</button>
+        <button className="home-btn" type="button" onClick={() => {
+          const topic = name.trim().replace(/^set\s*:\s*(?:(?:yes|no)(?:\s+|$))?/i, '');
+          changeQuery('set: ' + topic);
+          if (topic && topic.length <= MAX_NAME_LENGTH) setChooseSide(topic);
+          input.current?.focus();
+        }}>Start a debate</button>
       </div>}
     </form>
-    {demoOpen && <ProfileAsk onClose={() => setDemoOpen(false)} />}
+    {inputError && <p className="error search-input-error" role="alert">{inputError}</p>}
+    {chooseSide && !debate && <section className="search-overview debate-publish">
+      <h2 className="overview-query">Which side of “{chooseSide}” do you want to argue?</h2>
+      <div className="actions">
+        <button className="primary" onClick={() => setDebate({ topic: chooseSide, side: 'yes' })}>For</button>
+        <button className="secondary" onClick={() => setDebate({ topic: chooseSide, side: 'no' })}>Against</button>
+      </div>
+    </section>}
+    {debate && <DebatePublish {...debate} onCancel={() => { setDebate(undefined); input.current?.focus(); }} />}
   </>;
 }

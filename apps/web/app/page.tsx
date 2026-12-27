@@ -1,10 +1,9 @@
 import { demoProfiles } from '../../../packages/shared/demo-profiles';
-import { searchPath } from '../../../packages/shared/profile';
-import { Brand, Rail, SearchBox } from '../components/brand';
+import { profilePath } from '../../../packages/shared/profile';
+import { Brand, SearchBox } from '../components/brand';
 
 export default function Home() {
   return <main className="home">
-    <Rail />
     <header className="home-bar">
       <nav aria-label="Googule links">
         <a className="signin" href="/create">Create a search</a>
@@ -16,7 +15,7 @@ export default function Home() {
       <SearchBox home />
       {process.env.NODE_ENV === 'development' && <nav className="demo-profiles" aria-label="Demo profiles">
         <span>Try a demo</span>
-        {Object.keys(demoProfiles).map((name) => <a key={name} href={searchPath(name)}>{name}</a>)}
+        {Object.keys(demoProfiles).map((name) => <a key={name} href={profilePath(name)}>{name}</a>)}
       </nav>}
     </div>
   </main>;

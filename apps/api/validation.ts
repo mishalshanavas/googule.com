@@ -1,4 +1,4 @@
-import { ID_PATTERN, MAX_NAME_LENGTH, MAX_PROFILE_BYTES, MAX_RESULTS, isResultCategory, normalizeName, type Profile } from '../../packages/shared/profile';
+import { ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PROFILE_BYTES, MAX_RESULTS, isResultCategory, normalizeName, phraseKey, type Profile } from '../../packages/shared/profile';
 import { blockedName, blockedText } from '../../packages/shared/moderation';
 
 export class ApiError extends Error {
@@ -16,11 +16,11 @@ export function record(value: unknown, label: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-export function nameInput(value: unknown) {
+export function nameInput(value: unknown, limit = MAX_NAME_LENGTH) {
   if (typeof value !== 'string') invalid('Enter a search phrase.');
   const name = normalizeName(value);
-  if (!name || name.startsWith('#') || name.length > MAX_NAME_LENGTH || !/[\p{L}\p{N}]/u.test(name) || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(name)) {
-    invalid('Enter a search phrase of up to 80 characters using letters or numbers.');
+  if (!name || name.startsWith('#') || name.length > limit || !/[\p{L}\p{N}]/u.test(name) || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(name)) {
+    invalid('Enter a search phrase of up to ' + limit + ' characters using letters or numbers.');
   }
   return name;
 }
@@ -29,6 +29,15 @@ export function writeName(value: unknown) {
   const name = nameInput(value);
   if (blockedName(name)) throw new ApiError(422, 'This search is unavailable. Choose another phrase.');
   return name;
+}
+
+export function searchAliases(value: unknown, name: string) {
+  if (!Array.isArray(value) || value.length > MAX_ALIASES) invalid('Add up to ' + MAX_ALIASES + ' alternate phrases.');
+  const aliases = [...new Set(value.map(writeName))].filter(alias => alias !== name);
+  if (aliases.some(alias => !phraseKey(alias) || blockedName(phraseKey(alias)))) {
+    invalid('Choose another alternate phrase.');
+  }
+  return aliases;
 }
 
 function field(value: unknown, label: string, limit: number, allowLineBreaks = false) {

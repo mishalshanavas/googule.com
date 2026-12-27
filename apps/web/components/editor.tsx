@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { firstName, ID_PATTERN, MAX_NAME_LENGTH, MAX_RESULTS, PAGE_SIZE, RESULT_CATEGORIES, normalizeName, searchPath, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
+import { firstName, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_RESULTS, PAGE_SIZE, RESULT_CATEGORIES, normalizeName, phraseKey, profilePath, searchPath, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
 import { copyText, responseData, write } from './api';
 import { Challenge } from './challenge';
 import { KnowledgePanel, ResultCards } from './results';
@@ -52,6 +52,7 @@ function getEditToken(id: string) {
 
 export function Editor({ editing = false }: { editing?: boolean }) {
   const [name, setName] = useState('');
+  const [alternates, setAlternates] = useState('');
   const [profile, setProfile] = useState<Profile>({ results: [{ ...emptyResult }] });
   const [loaded, setLoaded] = useState(false);
   const [token, setToken] = useState('');
@@ -114,7 +115,12 @@ export function Editor({ editing = false }: { editing?: boolean }) {
     setToken(editToken);
     fetch('/api/edit/' + id, { cache: 'no-store', headers: { 'x-googule-edit-token': editToken } })
       .then(responseData<EditProfile>)
-      .then((data) => { setEdit(data); setName(data.name); setProfile(data.profile); })
+      .then((data) => {
+        setEdit(data);
+        setName(data.name);
+        setProfile(data.profile);
+        setAlternates(data.aliases?.join('\n') ?? '');
+      })
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoaded(true));
   }, [editing]);
@@ -168,7 +174,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
       }, 'POST', token);
       const response = await fetch(grant.url, { method: 'PUT', body: pendingFile, headers: grant.headers, referrerPolicy: 'no-referrer' });
       if (!response.ok) throw new Error('Photo upload failed. Request a fresh upload and retry.');
-      setUpload({ id: grant.id, name });
+      setUpload({ id: grant.id, name: query });
       setMessage('Photo uploaded. Save your search to submit it for review.');
     } catch (err) {
       setError((err as Error).message);
@@ -181,26 +187,27 @@ export function Editor({ editing = false }: { editing?: boolean }) {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pendingFile && upload?.name !== name) { setError('Upload the selected photo, or clear it before saving.'); return; }
+    if (!canSave) return;
+    if (pendingFile && upload?.name !== query) { setError('Upload the selected photo, or clear it before saving.'); return; }
     setBusy(true);
     setError('');
     setMessage('');
-    const attachment = upload?.name === name ? upload.id : undefined;
+    const attachment = upload?.name === query ? upload.id : undefined;
+    const aliases = alternates.split('\n').map(normalizeName).filter(Boolean);
     try {
       if (edit) {
         const updated = await write<Pick<EditProfile, 'revision' | 'photo'>>('/api/profile/' + edit.id, {
-          profile, revision: edit.revision, uploadId: attachment, removePhoto: removal,
+          profile, aliases, revision: edit.revision, uploadId: attachment, removePhoto: removal,
         }, 'PUT', token);
         setEdit({ ...edit, ...updated, photo: updated.photo, profile });
         if (attachment) setSavedPreview(pendingFile);
         else if (removal) setSavedPreview(undefined);
         setUpload(undefined);
         setPendingFile(undefined);
-        setPreview('');
         setRemoval(false);
         setMessage('Changes saved.');
       } else {
-        const created = await write<{ editLink: string }>('/api/profile', { name, profile, uploadId: attachment, challenge });
+        const created = await write<{ editLink: string }>('/api/profile', { name, aliases, profile, uploadId: attachment, challenge });
         setLink(created.editLink);
       }
     } catch (err) {
@@ -217,8 +224,9 @@ export function Editor({ editing = false }: { editing?: boolean }) {
 
   const title = link ? 'Search published' : editing ? 'Edit search' : 'Create a search';
   const taken = availability === 'published' || availability === 'unavailable';
-  const canSave = !busy && !processing && !taken && (editing || !!challenge);
-  const publicUrl = searchPath(name);
+  const canSave = !!query && !busy && !processing && !taken && !link && (editing || !!challenge);
+  const publicUrl = profilePath(name);
+  const keywords = phraseKey(query);
   const availabilityText = {
     checking: 'Checking availability…',
     missing: 'Available',
@@ -251,7 +259,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
       {link ? <Card className="published-search">
         <CardHeader>
           <CardTitle className="flex items-center gap-2"><Check size={18} /> {name}</CardTitle>
-          <CardDescription>Share the search page or ask someone to type this phrase on Googule.</CardDescription>
+          <CardDescription>Share the search page or let someone search for the topic on Googule.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3">
           <div className="flex flex-wrap gap-2">
@@ -273,15 +281,24 @@ export function Editor({ editing = false }: { editing?: boolean }) {
             <Card id="profile">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2"><Search size={18} />Search phrase</CardTitle>
-                <CardDescription>Enter the question, claim or name someone will search for.</CardDescription>
+                <CardDescription>Start with a question, claim or name. Googule also matches common variations.</CardDescription>
               </CardHeader>
               <CardContent className="grid gap-2">
                 <Input id="profile-name" aria-label="Search phrase" aria-describedby="availability" aria-invalid={taken}
                   placeholder="Is a hot dog a sandwich?" required pattern=".*[\p{L}\p{N}].*" readOnly={editing}
                   maxLength={MAX_NAME_LENGTH} value={name} onChange={(event) => { setName(event.target.value); setError(''); }} />
                 <p id="availability" role="status" className={taken ? 'text-destructive' : 'text-muted-foreground'}>
-                  {editing ? 'This phrase identifies your published search.' : availability && availabilityText[availability]}
+                  {editing ? 'This is your published search.' : availability && availabilityText[availability]}
                 </p>
+                {(!editing || edit?.matchName) && keywords && keywords !== query && <p className="text-sm text-muted-foreground">
+                  Also matches <strong>“{keywords}”</strong>
+                </p>}
+                <details className="alternate-phrases">
+                  <summary>Other ways to ask</summary>
+                  <Label htmlFor="alternates">Add up to {MAX_ALIASES} alternate phrases, one per line.</Label>
+                  <Textarea id="alternates" placeholder={'Is a frankfurter a sandwich?\nDo sausages in buns count as sandwiches?'}
+                    value={alternates} onChange={event => setAlternates(event.target.value)} />
+                </details>
               </CardContent>
             </Card>
             <Card id="results">
@@ -371,14 +388,14 @@ export function Editor({ editing = false }: { editing?: boolean }) {
               </CardHeader>
               <CardContent className="grid gap-3">
                 {edit?.photo && !removal && <p className="text-sm text-muted-foreground">Current photo {edit.photo === 'pending' ? 'awaits review.' : 'is approved.'} <Button type="button"
-                  variant="link" className="h-auto px-0" onClick={() => { setRemoval(true); setPendingFile(undefined); setUpload(undefined); }}>Remove photo</Button></p>}
+                  variant="link" className="h-auto px-0" disabled={processing} onClick={() => { setRemoval(true); setPendingFile(undefined); setUpload(undefined); }}>Remove photo</Button></p>}
                 <div className="grid gap-2">
                   <Label htmlFor="profile-photo">Choose a photo (optional)</Label>
                   <Input id="profile-photo" type="file" accept="image/jpeg,image/png,image/webp,image/avif" disabled={processing}
                     onChange={(event) => { void choosePhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
                 </div>
                 {processing && <p role="status" className="text-sm text-muted-foreground">Resizing photo…</p>}
-                {pendingFile && upload?.name !== name && <>
+                {pendingFile && upload?.name !== query && <>
                   {!editing && <Challenge key={uploadAttempt} action="upload" onToken={setUploadChallenge} />}
                   <Button type="button" variant="outline" onClick={uploadPhoto} disabled={!editing && !uploadChallenge}>Upload photo</Button>
                 </>}

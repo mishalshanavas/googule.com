@@ -1,8 +1,8 @@
 # Googule
 
-Googule is a parody search engine. It accepts copied search URLs such as `https://googule.com/search?q=mishal&oq=mishal` and uses the first `q`. Each search page has a clean share link. Saved parody profiles show the results their authors wrote. When there is no matching profile, `/api/search` uses Tavily for general web results. Wikipedia and Wiktionary provide the fallback. The Images tab searches Wikimedia Commons and Books searches Open Library. The separate `/api/profile` endpoint handles profile lookups only. Users can create profiles from the homepage and receive a private edit link that can be saved and reused.
+Googule is a parody search engine for saved profiles and short debates. It accepts copied search URLs such as `https://googule.com/search?q=mishal&oq=mishal` and uses the first `q`. Visitors can create profiles from the homepage and receive a private edit link. When no saved profile or active debate matches, standard searches show linked web and reference results. Tavily provides web results through limited keyless access, or you can set `TAVILY_API_KEY` as a server-side secret. Wikipedia and Wiktionary provide reference results.
 
-Googule defaults to free keyless Tavily search with a site-wide cap of 30 requests per UTC day. To use the free Researcher plan with pay-as-you-go disabled, set `TAVILY_API_KEY` as a server secret. The keyed cap is 1,000 requests per UTC calendar month. If the service fails or reaches its limit, Googule uses the free reference sources.
+Type `set : pineapple belongs on pizza` to choose a side. Use `set:yes pineapple belongs on pizza` to start a For debate or use `set:no` for Against. Multiple debates can be active across all browsers for up to 24 hours each. Publishing the same topic again replaces that debate and retires its share link. Other topics remain active. A failed publication leaves the current debate in place. The creator can end it early. Ending or expiring a debate never restores an older one.
 
 ## Local development
 
@@ -15,7 +15,7 @@ npm test
 npm run check
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The frontend and API run on the same origin. The development homepage links to four fictional profiles seeded at startup. Profiles, reports and uploads are stored in memory and reset when the server stops. Local verification uses a development-only stub. Production requires real Turnstile verification.
+Open [http://localhost:3000](http://localhost:3000). The frontend and API run on the same origin. The development homepage links to four fictional profiles seeded at startup. Profiles, debates, reports and uploads are stored in memory and reset when the server stops. Local verification uses a development-only stub. Production requires real Turnstile verification. Set `OPENAI_API_KEY` in the project root’s Git-ignored `.env.debate.local` file or in the server environment to generate and match debates locally. The default model is `gpt-5.4-mini` and can be overridden with `OPENAI_DEBATE_MODEL`. Profile search works without the key.
 
 A local report uses the connection address. The API tests supply distinct verified addresses to exercise the three-reporter threshold. The build produces a static export in `apps/web/out`.
 
@@ -30,9 +30,21 @@ aws amplifygen3 deployment list --region us-east-1
 aws amplifygen3 logs get --region us-east-1 --log-type build -e production -d "$DEPLOYMENT_ID"
 ```
 
-Production uses the `GooguleProfiles` DynamoDB table, a private S3 bucket and a dedicated Amplify execution role. Configure `PROFILE_TABLE`, `SITE_BUCKET` and `NEXT_PUBLIC_TURNSTILE_SITE_KEY` in the production environment. Store `TURNSTILE_SECRET` and `IP_HASH_SECRET` as Amplify secrets. Keep the IP hash secret stable across releases. Allow the production hostname in the Turnstile widget and S3 upload CORS policy.
+Production uses the `GooguleProfiles` DynamoDB table, a private S3 bucket and a dedicated Amplify execution role. Configure `PROFILE_TABLE`, `SITE_BUCKET` and `NEXT_PUBLIC_TURNSTILE_SITE_KEY` in the production environment. Store `TURNSTILE_SECRET`, `IP_HASH_SECRET` and `OPENAI_API_KEY` as server-side Amplify secrets. Keep the IP hash secret stable across releases. Allow the production hostname in the Turnstile widget and S3 upload CORS policy.
 
 After deployment, check the homepage, a search, the profile API and a private edit link. New edit links put the token in a URL fragment so the browser sends it only in the edit API header.
+
+## Debate release
+
+Restore a DynamoDB backup to a fresh stage table with the string partition key `pk`. Enable DynamoDB TTL on `expires` and grant the staging execution role access to that table. Run the integration test only against staging because it creates profiles and debates.
+
+```sh
+AWS_REGION=us-east-1 GOOGULE_DYNAMO_TEST_TABLE=GooguleProfilesDebateStage npm test
+```
+
+In the staging site, verify both commands with a real OpenAI key and Turnstile. Open a debate in a separate browser, search for rewordings and an unrelated topic, and test the private End debate action. Verify profile creation, search and editing. The automated suite covers exact expiry, retries, concurrent requests and simulated OpenAI failure.
+
+Before production cutover, retain an on-demand backup of the live table and copy the published photos from `uploads/photos/` to a timestamped private archive prefix. Verify the backup is available and compare the original and archived objects. Refresh the snapshot after quiescing writes at cutover so profiles created or edited during staging carry over. Enable TTL and grant the production execution role access to the cutover table before updating `PROFILE_TABLE`. Keep `SITE_BUCKET` pointed at the private live bucket so restored photo references resolve. The retained backup and copied objects incur DynamoDB backup and S3 storage charges. [DynamoDB backups](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Backup.Tutorial.html) · [S3 prefix sync](https://docs.aws.amazon.com/cli/latest/reference/s3/sync.html)
 
 ## Moderation
 

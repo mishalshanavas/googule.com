@@ -1,4 +1,5 @@
-import type { Profile } from '../../packages/shared/profile';
+import { phraseKey, type Profile } from '../../packages/shared/profile';
+import type { Argument, Side } from '../../packages/shared/debate';
 
 export interface Photo {
   key: string;
@@ -10,17 +11,48 @@ export interface SavedProfile {
   tokenHash: string;
   revision: number;
   profile: Profile;
+  aliases?: string[];
+  matchName?: true;
   photo?: Photo;
 }
 
 export interface NameRecord {
   entry?: SavedProfile;
+  phraseOwner?: string;
   hidden?: boolean;
   reports?: number;
   reportEpoch?: number;
 }
 
+export interface DebateDraft {
+  tokenHash: string;
+  topic: string;
+  side: Side;
+  lease: string;
+  leaseUntil: number;
+  expires: number;
+}
+
+export interface DebateRecord extends DebateDraft {
+  argument?: Argument;
+  expiresAt?: number;
+  ended?: true;
+}
+
+export interface DebateEntry {
+  id: string;
+  key: string;
+  topic: string;
+  expiresAt: number;
+}
+
 export interface Store {
+  debateEntries(now: number): Promise<DebateEntry[]>;
+  debate(id: string): Promise<DebateRecord | undefined>;
+  reserveDebate(id: string, draft: DebateDraft, now: number): Promise<boolean>;
+  releaseDebate(id: string, lease: string): Promise<void>;
+  publishDebate(id: string, lease: string, argument: Argument, expiresAt: number, entry?: DebateEntry): Promise<boolean>;
+  endDebate(id: string, tokenHash: string): Promise<void>;
   lookup(name: string): Promise<NameRecord | undefined>;
   nameForId(id: string): Promise<string | undefined>;
   create(name: string, entry: SavedProfile): Promise<boolean>;
@@ -29,7 +61,35 @@ export interface Store {
   report(name: string, reporter: string): Promise<'recorded' | 'duplicate' | 'hidden' | 'retry'>;
 }
 
+export function phraseKeys(name: string, entry: SavedProfile) {
+  const keys = new Set(entry.aliases?.map(phraseKey));
+  // Older records never reserved a keyword key. An ordinary edit must not require one.
+  if (entry.matchName) keys.add(phraseKey(name));
+  keys.delete(name);
+  return keys;
+}
+
+export async function resolveSearch(store: Store, query: string) {
+  const exact = await store.lookup(query);
+  if (exact?.entry || exact?.hidden) return { name: query, row: exact };
+  const key = phraseKey(query);
+  if (!key) return { name: query, row: exact };
+  const normalized = key === query ? exact : await store.lookup(key);
+  if (normalized?.entry || normalized?.hidden) return { name: key, row: normalized };
+  const name = normalized?.phraseOwner;
+  if (name) {
+    const row = await store.lookup(name);
+    if (row?.entry && phraseKeys(name, row.entry).has(key)) return { name, row };
+  }
+  return { name: query, row: exact };
+}
+
 export class MemoryStore implements Store {
+  private readonly entries = new Map<string, DebateEntry>();
+  async debateEntries(now: number) {
+    return [...this.entries.values()].filter(entry => entry.expiresAt > now);
+  }
+  private readonly debates = new Map<string, DebateRecord>();
   readonly names = new Map<string, NameRecord>();
   private readonly ids = new Map<string, string>();
   private readonly reporters = new Set<string>();
@@ -38,9 +98,61 @@ export class MemoryStore implements Store {
   async lookup(name: string) { return this.names.get(name); }
   async nameForId(id: string) { return this.ids.get(id); }
 
+  async debate(id: string) { return this.debates.get(id); }
+
+  async reserveDebate(id: string, draft: DebateDraft, now: number) {
+    const previous = this.debates.get(id);
+    if (previous && (previous.argument || previous.leaseUntil > now || previous.tokenHash !== draft.tokenHash ||
+        previous.topic !== draft.topic || previous.side !== draft.side)) return false;
+    this.debates.set(id, draft);
+    return true;
+  }
+
+  async releaseDebate(id: string, lease: string) {
+    const row = this.debates.get(id);
+    if (row?.lease === lease && !row.argument) this.debates.set(id, { ...row, leaseUntil: 0 });
+  }
+
+  async publishDebate(id: string, lease: string, argument: Argument, expiresAt: number, entry?: DebateEntry) {
+    const row = this.debates.get(id);
+    if (row?.lease !== lease || row.argument) return false;
+    if (entry) this.entries.set(entry.key, entry);
+    this.debates.set(id, { ...row, argument, expiresAt, expires: Math.ceil(expiresAt / 1000) });
+    return true;
+  }
+
+  async endDebate(id: string, tokenHash: string) {
+    const row = this.debates.get(id);
+    if (row?.tokenHash === tokenHash && row.argument) {
+      this.debates.set(id, { ...row, ended: true });
+      for (const [key, entry] of this.entries) if (entry.id === id) this.entries.delete(key);
+    }
+  }
+
+  private indexPhrases(name: string, next: SavedProfile, previous?: SavedProfile) {
+    const keys = phraseKeys(name, next);
+    const before = previous ? phraseKeys(name, previous) : new Set<string>();
+    for (const key of keys) {
+      if (before.has(key)) continue;
+      const row = this.names.get(key);
+      if (row?.phraseOwner || row?.entry || row?.hidden) return false;
+    }
+    for (const key of before) {
+      if (keys.has(key)) continue;
+      const row = { ...this.names.get(key) };
+      delete row.phraseOwner;
+      this.names.set(key, row);
+    }
+    for (const key of keys) {
+      this.names.set(key, { ...this.names.get(key), phraseOwner: name });
+    }
+    return true;
+  }
+
   async create(name: string, entry: SavedProfile) {
     const existing = this.names.get(name);
-    if (existing?.entry || existing?.hidden || this.ids.has(entry.id)) return false;
+    if (existing?.entry || existing?.hidden || existing?.phraseOwner || this.ids.has(entry.id)) return false;
+    if (!this.indexPhrases(name, entry)) return false;
     this.names.set(name, { ...existing, entry });
     this.ids.set(entry.id, name);
     return true;
@@ -49,6 +161,7 @@ export class MemoryStore implements Store {
   async update(name: string, previous: SavedProfile, next: SavedProfile) {
     const row = this.names.get(name);
     if (!row || row.hidden || row.entry?.revision !== previous.revision) return false;
+    if (!this.indexPhrases(name, next, previous)) return false;
     this.names.set(name, { ...row, entry: next });
     return true;
   }
