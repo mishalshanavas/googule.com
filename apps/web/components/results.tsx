@@ -1,4 +1,4 @@
-import { ArrowRight, ChevronDown, Globe, Search } from 'lucide-react';
+import { ChevronDown, Globe, Search } from 'lucide-react';
 import { useState } from 'react';
 import { MAX_NAME_LENGTH, searchPath, type Panel, type PanelFact, type Profile, type Result } from '../../../packages/shared/profile';
 
@@ -138,12 +138,11 @@ export function RelatedSearches({ name, panel }: { name: string; panel?: Panel }
   if (!related.length) return null;
 
   return <section className="related" aria-labelledby="related-searches">
-    <h2 id="related-searches">Related searches</h2>
+    <h2 id="related-searches">People also search for</h2>
     <div className="related-list">
       {related.map((query) => <a key={query} href={searchPath(query)}>
-        <Search size={16} aria-hidden="true" />
-        <span>{query}</span>
-        <ArrowRight size={16} aria-hidden="true" />
+        <span>{subject} <strong>{query.slice(subject.length + 1)}</strong></span>
+        <Search size={18} aria-hidden="true" />
       </a>)}
     </div>
   </section>;

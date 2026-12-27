@@ -98,7 +98,7 @@ export function Search({ demoPhoto }: {
       {profile && <a className="rail-btn search-rail-report" href="#report-name"
         aria-label="Report this name" title="Report this name"><Flag size={18} aria-hidden="true" /></a>}
     </aside>
-    <header className="search-header">
+    <header id="search-top" className="search-header">
       <Brand size="compact" />
       <SearchBox initial={name} key={name} inputId={searchInputId} askOpen={askOpen}
         onAsk={toggleAsk} />
@@ -128,6 +128,7 @@ export function Search({ demoPhoto }: {
                 <PeopleAlsoAsk panel={profile.panel} results={profile.results} />
                 {pageResults.length > 2 && <ResultCards results={pageResults.slice(2)} start={2} query={name} />}
               </>}
+              {profile && view === 'all' && <RelatedSearches name={name} panel={profile.panel} />}
               {total > 1 && <nav className="pagination pagination-pages" aria-label="Results pages">
                 {page > 1 && <button onClick={() => goToPage(page - 1)}>Previous</button>}
                 {Array.from({ length: total }, (_, index) => index + 1).map((number) =>
@@ -135,7 +136,6 @@ export function Search({ demoPhoto }: {
                     onClick={() => goToPage(number)}>{number}</button>)}
                 {page < total && <button onClick={() => goToPage(page + 1)}>Next</button>}
               </nav>}
-              {profile && view === 'all' && <RelatedSearches name={name} panel={profile.panel} />}
             </>}
           </div>
           {profile && view === 'all' && <KnowledgePanel panel={profile.panel} photo={photo}
