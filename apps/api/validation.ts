@@ -17,23 +17,23 @@ export function record(value: unknown, label: string): Record<string, unknown> {
 }
 
 export function nameInput(value: unknown) {
-  if (typeof value !== 'string') invalid('Enter a name.');
+  if (typeof value !== 'string') invalid('Enter a search phrase.');
   const name = normalizeName(value);
   if (!name || name.startsWith('#') || name.length > MAX_NAME_LENGTH || !/[\p{L}\p{N}]/u.test(name) || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(name)) {
-    invalid('Enter a name of up to 80 characters using letters or numbers.');
+    invalid('Enter a search phrase of up to 80 characters using letters or numbers.');
   }
   return name;
 }
 
 export function writeName(value: unknown) {
   const name = nameInput(value);
-  if (blockedName(name)) throw new ApiError(422, 'This name is unavailable. Choose another name.');
+  if (blockedName(name)) throw new ApiError(422, 'This search is unavailable. Choose another phrase.');
   return name;
 }
 
-function field(value: unknown, label: string, limit: number) {
+function field(value: unknown, label: string, limit: number, allowLineBreaks = false) {
   if (typeof value !== 'string') invalid(label + ' is required.');
-  const clean = value.trim();
+  const clean = (allowLineBreaks ? value.replace(/ *[\r\n]+ */g, ' ') : value).trim();
   if (!clean || clean.length > limit || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(clean)) {
     invalid(label + ' must be between 1 and ' + limit + ' characters on one line.');
   }
@@ -77,7 +77,7 @@ export function profileInput(value: unknown): Profile {
     return {
       title: field(result.title, label + ' title', 100),
       displayUrl: displayUrl(result.displayUrl, label + ' display URL'),
-      snippet: field(result.snippet, label + ' snippet', 320),
+      snippet: field(result.snippet, label + ' snippet', 320, true),
       ...(result.date !== undefined && result.date !== '' ? { date: dateInput(result.date, label + ' date') } : {}),
       ...(category ? { category } : {}),
     };
@@ -87,7 +87,7 @@ export function profileInput(value: unknown): Profile {
     const panel = record(input.panel, 'Knowledge panel');
     profile.panel = {
       title: field(panel.title, 'Panel title', 100),
-      description: field(panel.description, 'Panel description', 600),
+      description: field(panel.description, 'Panel description', 600, true),
       ...(panel.subtitle !== undefined && panel.subtitle !== '' ? { subtitle: field(panel.subtitle, 'Panel subtitle', 100) } : {}),
     };
   }

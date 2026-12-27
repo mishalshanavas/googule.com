@@ -18,7 +18,7 @@ export function Rail() {
     <a className="rail-btn" href="/" aria-label="Googule home" title="Home">
       <span className="rail-g" aria-hidden="true">G</span>
     </a>
-    <a className="rail-btn" href="/create" aria-label="Create a profile" title="Create a profile">
+    <a className="rail-btn" href="/create" aria-label="Create a search" title="Create a search">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg>
     </a>
     <a className="rail-btn rail-settings" href="/search" aria-label="Open a search page" title="Search">
@@ -43,7 +43,7 @@ export function SearchBox({ initial = '', home = false, inputId, onAsk, askOpen 
       <div className="search-field">
         <button className="search-submit" aria-label="Search"><SearchIcon size={20} aria-hidden="true" /></button>
         <input ref={input} id={inputId} aria-label="Search" name="q" value={name} onChange={(event) => setName(event.target.value)}
-          placeholder="Search for a name or keyword" maxLength={MAX_NAME_LENGTH} required autoComplete="off" autoFocus={home} />
+          placeholder="Search for a name, question or keyword" maxLength={MAX_NAME_LENGTH} required autoComplete="off" autoFocus={home} />
         {name && <button type="button" className="clear-search" aria-label="Clear search" onClick={() => {
           setName('');
           input.current?.focus();

@@ -183,6 +183,27 @@ test('validation rejects blocked and oversized profiles and malformed fields', a
   assert.equal((await create('different', { profile: { results: [{ ...result, snippet: 'explicit sex' }] } })).status, 422);
 });
 
+test('the editor checks a normalized phrase and searches see edits immediately', async () => {
+  const { request, create } = fixture();
+  const phrase = 'Is a hot dog a sandwich?';
+  const path = searchPath(phrase);
+  const check = '/api/profile' + path.slice('/search'.length) + '&check=1';
+  assert.deepEqual(await (await request(check)).json(), { status: 'missing' });
+  const created = await (await create('  IS A  hot dog a sandwich? ')).json();
+  const taken = await request(check);
+  assert.equal(taken.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await taken.json(), { status: 'published' });
+  const token = new URLSearchParams(new URL(created.editLink).hash.slice(1)).get('token')!;
+  const profile = { results: [{ ...example.results[0], snippet: 'A split bun.\nA filling.' }] };
+  const edited = await request('/api/profile/' + created.id, 'PUT', { revision: 1, profile }, undefined, {
+    'x-googule-edit-token': token,
+  });
+  assert.equal(edited.status, 200);
+  const search = await request('/api' + path);
+  assert.equal(search.headers.get('cache-control'), 'no-store');
+  assert.equal((await search.json()).profile.results[0].snippet, 'A split bun. A filling.');
+});
+
 test('Turnstile rejects expired, invalid and wrong-action challenges', async () => {
   const { request, create } = fixture();
   for (const challenge of ['expired', 'invalid', 'report']) {

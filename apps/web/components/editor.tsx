@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { firstName, ID_PATTERN, MAX_NAME_LENGTH, MAX_RESULTS, RESULT_CATEGORIES, searchPath, type EditProfile, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
+import { firstName, ID_PATTERN, MAX_NAME_LENGTH, MAX_RESULTS, PAGE_SIZE, RESULT_CATEGORIES, normalizeName, searchPath, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
 import { copyText, responseData, write } from './api';
 import { Challenge } from './challenge';
 import { KnowledgePanel, ResultCards } from './results';
@@ -11,12 +11,11 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Separator } from '@/components/ui/separator';
 import { Textarea } from '@/components/ui/textarea';
-import { cn } from '@/lib/utils';
-import { ImageIcon, LayoutDashboard, PanelRight, Search, UserRound } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Eye, ImageIcon, PanelRight, Plus, Search, Trash2 } from 'lucide-react';
+import { Brand } from './brand';
 
-const emptyResult: Result = { title: '', displayUrl: '', snippet: '' };
+const emptyResult: Result = { title: '', displayUrl: 'digest.example', snippet: '' };
 const emptyPanel: Panel = { title: '', description: '' };
 
 async function webp(file: File) {
@@ -71,7 +70,33 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [link, setLink] = useState('');
+  const [availability, setAvailability] = useState<Lookup['status'] | 'checking' | 'unknown'>();
   const initialToken = useRef<string | null>(null);
+  const query = normalizeName(name);
+
+  useEffect(() => {
+    if (editing || !query || link) {
+      setAvailability(undefined);
+      return;
+    }
+    setAvailability('checking');
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch('/api/profile' + searchPath(query).slice('/search'.length) + '&check=1', {
+          cache: 'no-store', signal: controller.signal,
+        });
+        const result = await responseData<Pick<Lookup, 'status'>>(response);
+        if (!controller.signal.aborted) setAvailability(result.status);
+      } catch {
+        if (!controller.signal.aborted) setAvailability('unknown');
+      }
+    }, 350);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [editing, query, link]);
 
   useEffect(() => {
     if (!editing) {
@@ -82,7 +107,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
     const id = location.pathname.split('/')[2] ?? '';
     const editToken = initialToken.current ?? (initialToken.current = getEditToken(id));
     if (!ID_PATTERN.test(id) || !editToken) {
-      setError('Open the private edit link saved when you created the profile.');
+      setError('Open the private edit link you saved when you created this search.');
       setLoaded(true);
       return;
     }
@@ -107,6 +132,13 @@ export function Editor({ editing = false }: { editing?: boolean }) {
       position === index ? { ...result, [key]: value } : result) }));
   }
 
+  function moveResult(index: number, direction: -1 | 1) {
+    const results = [...profile.results];
+    const target = index + direction;
+    [results[index], results[target]] = [results[target], results[index]];
+    setProfile({ ...profile, results });
+  }
+
   function setPanel(key: keyof Panel, value: string) {
     setProfile((current) => ({ ...current, panel: { ...(current.panel ?? emptyPanel), [key]: value } }));
   }
@@ -126,7 +158,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
 
   async function uploadPhoto() {
     if (!pendingFile) return;
-    if (!name.trim()) { setError('Enter a name before uploading a photo.'); return; }
+    if (!query) { setError('Enter a search phrase before uploading a photo.'); return; }
     setBusy(true);
     setError('');
     try {
@@ -137,7 +169,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
       const response = await fetch(grant.url, { method: 'PUT', body: pendingFile, headers: grant.headers, referrerPolicy: 'no-referrer' });
       if (!response.ok) throw new Error('Photo upload failed. Request a fresh upload and retry.');
       setUpload({ id: grant.id, name });
-      setMessage('Photo uploaded. Save the profile to submit it for review.');
+      setMessage('Photo uploaded. Save your search to submit it for review.');
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -183,95 +215,109 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   const allowForm = loaded && (!editing || edit);
   const photo = removal ? undefined : preview || (edit?.photo === 'approved' ? '/api/photo' + searchPath(name).slice(7) : undefined);
 
-  const title = link ? 'Your profile is ready' : editing ? 'Edit profile' : 'Create profile';
+  const title = link ? 'Search published' : editing ? 'Edit search' : 'Create a search';
+  const taken = availability === 'published' || availability === 'unavailable';
+  const canSave = !busy && !processing && !taken && (editing || !!challenge);
+  const publicUrl = searchPath(name);
+  const availabilityText = {
+    checking: 'Checking availability…',
+    missing: 'Available',
+    published: 'Already taken. Try another phrase.',
+    unavailable: 'Unavailable. Try another phrase.',
+    unknown: 'Availability will be checked when you publish.',
+  };
 
-  return <div className="dashboard flex min-h-svh bg-background text-foreground">
-    <aside className="hidden w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex">
-      <div className="flex h-14 items-center gap-2 px-4">
-        <LayoutDashboard className="size-4" />
-        <a href="/" className="text-sm font-medium">Googule</a>
+  return <div className="dashboard">
+    <header className="dashboard-header">
+      <div className="dashboard-bar">
+        <Brand />
+        <h1>{title}</h1>
+        {allowForm && !link && <>
+          <nav aria-label="Editor sections">
+            <a href="#profile">Phrase</a>
+            <a href="#results">Results</a>
+            <a href="#panel">Panel</a>
+            <a href="#photo">Photo</a>
+            <a href="#preview"><Eye size={16} /> Preview</a>
+          </nav>
+          <Button type="submit" form="profile-editor" disabled={!canSave}>
+            {busy ? 'Working…' : editing ? 'Save changes' : 'Publish'}
+          </Button>
+        </>}
       </div>
-      <Separator />
-      <nav className="flex flex-1 flex-col gap-1 p-3" aria-label="Dashboard">
-        <a className="rounded-lg bg-sidebar-accent px-3 py-2 text-sm" href="#profile">Profile</a>
-        <a className="rounded-lg px-3 py-2 text-sm hover:bg-sidebar-accent" href="#results">Results</a>
-        <a className="rounded-lg px-3 py-2 text-sm hover:bg-sidebar-accent" href="#panel">Knowledge panel</a>
-        <a className="rounded-lg px-3 py-2 text-sm hover:bg-sidebar-accent" href="#photo">Photo</a>
-        <a className="rounded-lg px-3 py-2 text-sm hover:bg-sidebar-accent" href="#preview">Preview</a>
-      </nav>
-      <div className="p-3">
-        <a className={cn(buttonVariants({ variant: 'outline' }), 'w-full')} href={name ? searchPath(name) : '/'}>
-          <Search className="size-4" />
-          {name ? 'View search page' : 'Back to search'}
-        </a>
-      </div>
-    </aside>
-    <div className="flex min-w-0 flex-1 flex-col">
-      <header className="flex h-14 items-center justify-between gap-3 border-b px-4 md:px-6">
-        <div>
-          <p className="text-xs text-muted-foreground">Profile dashboard</p>
-          <h1 className="text-sm font-medium">{title}</h1>
-        </div>
-        <div className="flex items-center gap-2">
-          <a className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'md:hidden')} href="/">Search</a>
-          {allowForm && !link && <Button type="submit" form="profile-editor" disabled={busy || (!editing && !challenge) || processing}>Save profile</Button>}
-        </div>
-      </header>
-      <main className="flex-1 p-4 md:p-6">
-        {!loaded && <p role="status" className="text-sm text-muted-foreground">Loading editor…</p>}
-        {link ? <Card className="max-w-2xl">
-          <CardHeader>
-            <CardTitle>Save this private edit link</CardTitle>
-            <CardDescription>Anyone with the link can edit your profile. Keep it somewhere private.</CardDescription>
-          </CardHeader>
-          <CardContent className="grid gap-3">
-            <Input aria-label="Private edit link" value={link} readOnly onFocus={(event) => event.currentTarget.select()} />
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" onClick={async () => setMessage(await copyText(link))}>Copy edit link</Button>
-              <a className={buttonVariants({ variant: 'outline' })} href={searchPath(name)}>Open search page</a>
-            </div>
-            <p role="status" className="text-sm text-muted-foreground">{message}</p>
-          </CardContent>
-        </Card> : allowForm && <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,24rem)]">
-          <form id="profile-editor" onSubmit={save} className="grid gap-4">
-            <fieldset disabled={busy} className="grid gap-4">
-              <Card id="profile">
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2"><UserRound className="size-4" />Profile</CardTitle>
-                  <CardDescription>The name people will search for.</CardDescription>
-                </CardHeader>
-                <CardContent className="grid gap-2">
-                  <Label htmlFor="profile-name">Name</Label>
-                  <Input id="profile-name" required readOnly={editing} maxLength={MAX_NAME_LENGTH} value={name} onChange={(event) => setName(event.target.value)} />
-                </CardContent>
-              </Card>
-              <Card id="results">
-                <CardHeader>
-                  <CardTitle>Results</CardTitle>
-                  <CardDescription>Add the search results that should appear for this name.</CardDescription>
-                  <CardAction><Badge variant="secondary">{profile.results.length} / {MAX_RESULTS}</Badge></CardAction>
-                </CardHeader>
-                <CardContent className="grid gap-4">
-                  {profile.results.map((result, index) => <div className="grid gap-3 rounded-lg border p-3" key={index}>
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-medium">Result {index + 1}</p>
-                      {profile.results.length > 1 && <Button type="button" variant="ghost" size="sm" onClick={() => setProfile({
+    </header>
+    <main className="dashboard-main">
+      {!loaded && <p role="status" className="text-sm text-muted-foreground">Loading editor…</p>}
+      {link ? <Card className="published-search">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2"><Check size={18} /> {name}</CardTitle>
+          <CardDescription>Share the search page or ask someone to type this phrase on Googule.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3">
+          <div className="flex flex-wrap gap-2">
+            <a className={buttonVariants()} href={publicUrl}>Open search page</a>
+            <Button type="button" variant="outline" onClick={async () => setMessage(await copyText(location.origin + publicUrl))}>Copy search link</Button>
+          </div>
+          <Label htmlFor="private-link">Private edit link</Label>
+          <p className="text-sm text-muted-foreground">Save this link somewhere private. Anyone with it can change your results.</p>
+          <Input id="private-link" value={link} readOnly onFocus={(event) => event.currentTarget.select()} />
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={async () => setMessage(await copyText(link))}>Copy edit link</Button>
+            <a className={buttonVariants({ variant: 'ghost' })} href={link}>Edit search</a>
+          </div>
+          <p role="status" className="text-sm text-muted-foreground">{message}</p>
+        </CardContent>
+      </Card> : allowForm && <div className="editor-workspace">
+        <form id="profile-editor" onSubmit={save} className="grid gap-4">
+          <fieldset disabled={busy} className="grid gap-4">
+            <Card id="profile">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2"><Search size={18} />Search phrase</CardTitle>
+                <CardDescription>Enter the question, claim or name someone will search for.</CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-2">
+                <Input id="profile-name" aria-label="Search phrase" aria-describedby="availability" aria-invalid={taken}
+                  placeholder="Is a hot dog a sandwich?" required pattern=".*[\p{L}\p{N}].*" readOnly={editing}
+                  maxLength={MAX_NAME_LENGTH} value={name} onChange={(event) => { setName(event.target.value); setError(''); }} />
+                <p id="availability" role="status" className={taken ? 'text-destructive' : 'text-muted-foreground'}>
+                  {editing ? 'This phrase identifies your published search.' : availability && availabilityText[availability]}
+                </p>
+              </CardContent>
+            </Card>
+            <Card id="results">
+              <CardHeader>
+                <CardTitle>Results</CardTitle>
+                <CardDescription>Put your strongest result first.</CardDescription>
+                <CardAction><Badge variant="secondary">{profile.results.length} / {MAX_RESULTS}</Badge></CardAction>
+              </CardHeader>
+              <CardContent className="grid gap-4">
+                {profile.results.map((result, index) => <div className="result-editor grid gap-3" key={index}>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-medium">Result {index + 1}</p>
+                    {profile.results.length > 1 && <div className="flex gap-1">
+                      <Button type="button" variant="ghost" size="icon-sm" aria-label="Move result up"
+                        disabled={index === 0} onClick={() => moveResult(index, -1)}><ArrowUp /></Button>
+                      <Button type="button" variant="ghost" size="icon-sm" aria-label="Move result down"
+                        disabled={index === profile.results.length - 1} onClick={() => moveResult(index, 1)}><ArrowDown /></Button>
+                      <Button type="button" variant="ghost" size="icon-sm" aria-label="Remove result" onClick={() => setProfile({
                         ...profile, results: profile.results.filter((_, position) => position !== index),
-                      })}>Remove</Button>}
-                    </div>
-                    <div className="grid gap-2">
-                      <Label htmlFor={'title-' + index}>Title</Label>
-                      <Input id={'title-' + index} required maxLength={100} value={result.title} onChange={(event) => setResult(index, 'title', event.target.value)} />
-                    </div>
-                    <div className="grid gap-2">
-                      <Label htmlFor={'url-' + index}>Display URL</Label>
-                      <Input id={'url-' + index} required maxLength={180} placeholder="digest.example/profile" value={result.displayUrl}
-                        onChange={(event) => setResult(index, 'displayUrl', event.target.value)} />
-                    </div>
-                    <div className="grid gap-2">
-                      <Label htmlFor={'snippet-' + index}>Snippet</Label>
-                      <Textarea id={'snippet-' + index} required maxLength={320} value={result.snippet} onChange={(event) => setResult(index, 'snippet', event.target.value)} />
-                    </div>
+                      })}><Trash2 /></Button>
+                    </div>}
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor={'title-' + index}>Title</Label>
+                    <Input id={'title-' + index} required maxLength={100} placeholder="The case for calling a hot dog a sandwich" value={result.title} onChange={(event) => setResult(index, 'title', event.target.value)} />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor={'url-' + index}>Display URL</Label>
+                    <Input id={'url-' + index} required maxLength={180} placeholder="digest.example/profile" value={result.displayUrl}
+                      onChange={(event) => setResult(index, 'displayUrl', event.target.value)} />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor={'snippet-' + index}>Snippet</Label>
+                    <Textarea id={'snippet-' + index} required maxLength={320} placeholder="Explain your argument in a sentence or two." value={result.snippet} onChange={(event) => setResult(index, 'snippet', event.target.value)} />
+                  </div>
+                  <div className="result-options">
                     <div className="grid gap-2">
                       <Label htmlFor={'date-' + index}>Date (optional)</Label>
                       <Input id={'date-' + index} type="date" value={result.date ?? ''} onChange={(event) => setResult(index, 'date', event.target.value)} />
@@ -284,84 +330,86 @@ export function Editor({ editing = false }: { editing?: boolean }) {
                         {Object.entries(RESULT_CATEGORIES).map(([category, label]) => <option key={category} value={category}>{label}</option>)}
                       </select>
                     </div>
-                  </div>)}
-                  <Button type="button" variant="outline" disabled={profile.results.length >= MAX_RESULTS}
-                    onClick={() => setProfile({ ...profile, results: [...profile.results, { ...emptyResult }] })}>Add a result</Button>
-                </CardContent>
-              </Card>
-              <Card id="panel">
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2"><PanelRight className="size-4" />Knowledge panel</CardTitle>
-                  <CardDescription>Optional summary shown beside the results.</CardDescription>
-                </CardHeader>
-                <CardContent className="grid gap-3">
-                  <Label>
-                    <Checkbox checked={!!profile.panel} onCheckedChange={(checked) => setProfile({
-                      ...profile, panel: checked ? { ...emptyPanel } : undefined,
-                    })} />
-                    Show a knowledge panel
-                  </Label>
-                  {profile.panel && <>
-                    <div className="grid gap-2">
-                      <Label htmlFor="panel-title">Panel title</Label>
-                      <Input id="panel-title" required maxLength={100} value={profile.panel.title} onChange={(event) => setPanel('title', event.target.value)} />
-                    </div>
-                    <div className="grid gap-2">
-                      <Label htmlFor="panel-subtitle">Subtitle (optional)</Label>
-                      <Input id="panel-subtitle" maxLength={100} value={profile.panel.subtitle ?? ''} onChange={(event) => setPanel('subtitle', event.target.value)} />
-                    </div>
-                    <div className="grid gap-2">
-                      <Label htmlFor="panel-description">Description</Label>
-                      <Textarea id="panel-description" required maxLength={600} value={profile.panel.description} onChange={(event) => setPanel('description', event.target.value)} />
-                    </div>
-                  </>}
-                </CardContent>
-              </Card>
-              <Card id="photo">
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2"><ImageIcon className="size-4" />Profile photo</CardTitle>
-                  <CardDescription>Photos are reviewed before they appear on your search page.</CardDescription>
-                </CardHeader>
-                <CardContent className="grid gap-3">
-                  {edit?.photo && !removal && <p className="text-sm text-muted-foreground">Current photo {edit.photo === 'pending' ? 'awaits review.' : 'is approved.'} <Button type="button"
-                    variant="link" className="h-auto px-0" onClick={() => { setRemoval(true); setPendingFile(undefined); setUpload(undefined); }}>Remove photo</Button></p>}
-                  <div className="grid gap-2">
-                    <Label htmlFor="profile-photo">Choose a photo (optional)</Label>
-                    <Input id="profile-photo" type="file" accept="image/jpeg,image/png,image/webp,image/avif" disabled={processing}
-                      onChange={(event) => { void choosePhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
                   </div>
-                  {processing && <p role="status" className="text-sm text-muted-foreground">Resizing photo…</p>}
-                  {pendingFile && upload?.name !== name && <>
-                    {!editing && <Challenge key={uploadAttempt} action="upload" onToken={setUploadChallenge} />}
-                    <Button type="button" variant="outline" onClick={uploadPhoto} disabled={!editing && !uploadChallenge}>Upload photo</Button>
-                  </>}
-                  {pendingFile && <Button type="button" variant="ghost" onClick={() => { setPendingFile(undefined); setUpload(undefined); setUploadChallenge(''); setMessage(''); }}>Clear selected photo</Button>}
-                </CardContent>
-              </Card>
-              {!editing && <Challenge key={attempt} action="create" onToken={setChallenge} />}
-              {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-              <div className="flex items-center gap-3">
-                <Button type="submit" disabled={(!editing && !challenge) || processing}>Save profile</Button>
-                <p role="status" className="text-sm text-muted-foreground">{message}</p>
-              </div>
-            </fieldset>
-          </form>
-          <Card id="preview" className="h-fit lg:sticky lg:top-6" aria-label="Live preview">
-            <CardHeader>
-              <CardTitle>Live preview</CardTitle>
-              <CardDescription>{name || 'Your name'}</CardDescription>
-            </CardHeader>
-            <CardContent className="grid gap-3">
-              <KnowledgePanel panel={profile.panel} photo={photo} photoLabel="Local profile photo preview" />
-              <ResultCards results={profile.results.slice(0, 10).map((result) => ({
-                ...result, title: result.title || 'Your result title', displayUrl: result.displayUrl || 'digest.example/profile',
-                snippet: result.snippet || 'Your result snippet will appear here.',
-              }))} />
-            </CardContent>
-          </Card>
-        </div>}
-        {!allowForm && error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-      </main>
-    </div>
+                </div>)}
+                <Button type="button" variant="outline" disabled={profile.results.length >= MAX_RESULTS}
+                  onClick={() => setProfile({ ...profile, results: [...profile.results, { ...emptyResult }] })}><Plus size={16} />Add a result</Button>
+              </CardContent>
+            </Card>
+            <Card id="panel">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2"><PanelRight className="size-4" />Knowledge panel</CardTitle>
+                <CardDescription>Optional summary shown beside the results.</CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-3">
+                <Label>
+                  <Checkbox checked={!!profile.panel} onCheckedChange={(checked) => setProfile({
+                    ...profile, panel: checked ? { ...emptyPanel } : undefined,
+                  })} />
+                  Show a knowledge panel
+                </Label>
+                {profile.panel && <>
+                  <div className="grid gap-2">
+                    <Label htmlFor="panel-title">Panel title</Label>
+                    <Input id="panel-title" required maxLength={100} value={profile.panel.title} onChange={(event) => setPanel('title', event.target.value)} />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="panel-subtitle">Subtitle (optional)</Label>
+                    <Input id="panel-subtitle" maxLength={100} value={profile.panel.subtitle ?? ''} onChange={(event) => setPanel('subtitle', event.target.value)} />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="panel-description">Description</Label>
+                    <Textarea id="panel-description" required maxLength={600} value={profile.panel.description} onChange={(event) => setPanel('description', event.target.value)} />
+                  </div>
+                </>}
+              </CardContent>
+            </Card>
+            <Card id="photo">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2"><ImageIcon className="size-4" />Profile photo</CardTitle>
+                <CardDescription>Photos are reviewed before they appear on your search page.</CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-3">
+                {edit?.photo && !removal && <p className="text-sm text-muted-foreground">Current photo {edit.photo === 'pending' ? 'awaits review.' : 'is approved.'} <Button type="button"
+                  variant="link" className="h-auto px-0" onClick={() => { setRemoval(true); setPendingFile(undefined); setUpload(undefined); }}>Remove photo</Button></p>}
+                <div className="grid gap-2">
+                  <Label htmlFor="profile-photo">Choose a photo (optional)</Label>
+                  <Input id="profile-photo" type="file" accept="image/jpeg,image/png,image/webp,image/avif" disabled={processing}
+                    onChange={(event) => { void choosePhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+                </div>
+                {processing && <p role="status" className="text-sm text-muted-foreground">Resizing photo…</p>}
+                {pendingFile && upload?.name !== name && <>
+                  {!editing && <Challenge key={uploadAttempt} action="upload" onToken={setUploadChallenge} />}
+                  <Button type="button" variant="outline" onClick={uploadPhoto} disabled={!editing && !uploadChallenge}>Upload photo</Button>
+                </>}
+                {pendingFile && <Button type="button" variant="ghost" onClick={() => { setPendingFile(undefined); setUpload(undefined); setUploadChallenge(''); setMessage(''); }}>Clear selected photo</Button>}
+              </CardContent>
+            </Card>
+            {!editing && <Challenge key={attempt} action="create" onToken={setChallenge} />}
+            {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+            <div className="flex items-center gap-3">
+              <Button type="submit" disabled={!canSave}>{editing ? 'Save changes' : 'Publish search'}</Button>
+              {editing && <a className={buttonVariants({ variant: 'outline' })} href={publicUrl}>View search</a>}
+              <p role="status" className="text-sm text-muted-foreground">{message}</p>
+            </div>
+          </fieldset>
+        </form>
+        <Card id="preview" aria-label="Live preview">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2"><Eye size={18} />Live preview</CardTitle>
+            <CardAction><a href="#profile" className="preview-return">Back to editor</a></CardAction>
+          </CardHeader>
+          <CardContent className="preview-page">
+            <div className="preview-query"><Search size={18} />{name || 'Your search phrase'}</div>
+            <KnowledgePanel panel={profile.panel} photo={photo} photoLabel="Local profile photo preview" />
+            <ResultCards query={query} results={profile.results.slice(0, PAGE_SIZE).map((result) => ({
+              ...result, title: result.title || 'Your result title', displayUrl: result.displayUrl || 'digest.example',
+              snippet: result.snippet || 'Your result snippet will appear here.',
+            }))} />
+          </CardContent>
+        </Card>
+      </div>}
+      {!allowForm && error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+    </main>
   </div>;
 }

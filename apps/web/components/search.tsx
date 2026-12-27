@@ -114,9 +114,9 @@ export function Search({ demoPhoto }: {
     <main className="search-main">
       {askOpen && <ProfileAsk profile={profile} name={name} onClose={toggleAsk} />}
       {(!loaded || (name && !lookup && !error)) && <p className="result-stats" role="status">Loading results…</p>}
-      {loaded && !name && <p className="result-stats">Enter a name to search for a profile.</p>}
+      {loaded && !name && <p className="result-stats">Enter a search phrase.</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      {lookup?.status === 'unavailable' && <h1 className="empty-title">This name is unavailable.</h1>}
+      {lookup?.status === 'unavailable' && <h1 className="empty-title">This search is unavailable.</h1>}
       {(profile || web) && <>
         <h1 ref={heading} tabIndex={-1} className="sr-only">{viewLabels[activeView]} results for {name}</h1>
         <div className="results-grid">

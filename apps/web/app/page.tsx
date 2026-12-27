@@ -7,7 +7,7 @@ export default function Home() {
     <Rail />
     <header className="home-bar">
       <nav aria-label="Googule links">
-        <a className="signin" href="/create">Create a profile</a>
+        <a className="signin" href="/create">Create a search</a>
       </nav>
     </header>
     <div className="home-center">

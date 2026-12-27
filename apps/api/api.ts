@@ -148,8 +148,13 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
           const view = url.searchParams.get('view');
           return json(await webSearch(name, view === 'images' || view === 'books' ? view : 'all', store));
         }
-        // A new profile must be visible immediately after a search returned no results.
-        if (path === '/api/profile' || path === '/api/search') return json(lookup, 200, {
+        // The editor only needs the current status. Avoid sending someone else's results.
+        if (path === '/api/profile' && url.searchParams.get('check') === '1') {
+          return json({ status: lookup.status });
+        }
+        // Search must reflect the latest committed edit, even for an already published query.
+        if (path === '/api/search') return json(lookup);
+        if (path === '/api/profile') return json(lookup, 200, {
           'cache-control': lookup.status === 'missing' ? NO_CACHE : PUBLIC_CACHE,
         });
         if (lookup.status !== 'published' || !lookup.hasPhoto || !row?.entry?.photo) throw new ApiError(404, 'There is no published photo for this name.');
@@ -178,7 +183,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         // An ambiguous transport failure may have committed the write. Keep the file in that case.
         if (!await store.create(name, entry)) {
           await cleanup(photo?.key);
-          throw new ApiError(409, 'This name already has a profile or is unavailable. Use the original edit link or choose another name.');
+          throw new ApiError(409, 'This search is taken or unavailable. Use your private edit link or choose another phrase.');
         }
         return json({ id, editLink: origin + '/edit/' + id + '#token=' + token }, 201);
       }

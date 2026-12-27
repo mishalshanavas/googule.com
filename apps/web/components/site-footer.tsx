@@ -10,7 +10,7 @@ export function SiteFooter() {
     <p>{FOOTER}</p>
     <nav aria-label="Footer" className="footer-links">
       <a href="/">Home</a>
-      <a href="/create">Create a profile</a>
+      <a href="/create">Create a search</a>
       <a href="#search-top">Back to top</a>
     </nav>
   </footer>;
