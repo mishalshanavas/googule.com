@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { Search as SearchIcon, X } from 'lucide-react';
 import { MAX_NAME_LENGTH, normalizeName, searchSubmissionPath } from '../../../packages/shared/profile';
 import { SearchInputTools } from './search-input-tools';
+import { ProfileAsk } from './profile-ask';
 
 export function Brand({ size = 'header' }: { size?: 'home' | 'header' | 'compact' }) {
   return <a className={'wordmark wordmark-' + size} href="/" aria-label="Googule home">
@@ -30,30 +31,35 @@ export function SearchBox({ initial = '', home = false, inputId, onAsk, askOpen 
   initial?: string; home?: boolean; inputId?: string; onAsk?: () => void; askOpen?: boolean;
 }) {
   const [name, setName] = useState(initial);
+  const [demoOpen, setDemoOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const hasName = !!normalizeName(name);
-  return <form className={home ? 'home-form' : 'search-form'} action="/search" method="get" role="search"
-    onSubmit={(event) => {
-      event.preventDefault();
-      if (hasName) window.location.assign(searchSubmissionPath(name));
-    }}>
-    <div className="search-field">
-      <button className="search-submit" aria-label="Search"><SearchIcon size={20} aria-hidden="true" /></button>
-      <input ref={input} id={inputId} aria-label="Search" name="q" value={name} onChange={(event) => setName(event.target.value)}
-        placeholder="Search for a name or keyword" maxLength={MAX_NAME_LENGTH} required autoComplete="off" autoFocus={home} />
-      {name && <button type="button" className="clear-search" aria-label="Clear search" onClick={() => {
-        setName('');
-        input.current?.focus();
+  return <>
+    <form className={home ? 'home-form' : 'search-form'} action="/search" method="get" role="search"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (hasName) window.location.assign(searchSubmissionPath(name));
       }}>
-        <X size={19} strokeWidth={2.5} aria-hidden="true" />
-      </button>}
-      <SearchInputTools onAsk={onAsk} askOpen={askOpen} onText={(text) => {
-        setName(text);
-        input.current?.focus();
-      }} />
-    </div>
-    {home && <div className="home-actions">
-      <button className="home-btn">Googule Search</button>
-    </div>}
-  </form>;
+      <div className="search-field">
+        <button className="search-submit" aria-label="Search"><SearchIcon size={20} aria-hidden="true" /></button>
+        <input ref={input} id={inputId} aria-label="Search" name="q" value={name} onChange={(event) => setName(event.target.value)}
+          placeholder="Search for a name or keyword" maxLength={MAX_NAME_LENGTH} required autoComplete="off" autoFocus={home} />
+        {name && <button type="button" className="clear-search" aria-label="Clear search" onClick={() => {
+          setName('');
+          input.current?.focus();
+        }}>
+          <X size={19} strokeWidth={2.5} aria-hidden="true" />
+        </button>}
+        <SearchInputTools onAsk={home ? () => setDemoOpen((open) => !open) : onAsk}
+          askOpen={home ? demoOpen : askOpen} onText={(text) => {
+          setName(text);
+          input.current?.focus();
+        }} />
+      </div>
+      {home && !demoOpen && <div className="home-actions">
+        <button className="home-btn">Googule Search</button>
+      </div>}
+    </form>
+    {demoOpen && <ProfileAsk onClose={() => setDemoOpen(false)} />}
+  </>;
 }

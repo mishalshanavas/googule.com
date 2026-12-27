@@ -122,7 +122,7 @@ export function SearchInputTools({ onText, onAsk, askOpen }: {
         <circle cx="18.5" cy="18" r="2" />
       </svg>
     </button>
-    {onAsk && <button type="button" className="search-ask-action" aria-label="AI Mode" aria-expanded={askOpen}
+    {onAsk && <button type="button" className="search-ask-action" title="AI Mode" aria-label="AI Mode" aria-expanded={askOpen}
       aria-controls={askOpen ? 'profile-ask' : undefined}
       onClick={onAsk}>
       <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">

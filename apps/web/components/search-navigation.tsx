@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Sparkles } from 'lucide-react';
 import { RESULT_CATEGORIES, isResultCategory, searchPath, webViews, type Result, type ResultCategory } from '../../../packages/shared/profile';
 
 type SearchView = 'all' | 'images' | ResultCategory;
@@ -24,8 +24,14 @@ export function searchViewPath(name: string, view: SearchView, newest: boolean) 
   return searchPath(name) + (view === 'all' ? '' : '&view=' + view) + (newest ? '&sort=newest' : '');
 }
 
-export function SearchNavigation({ name, view, newest, web = false }: { name: string; view: SearchView; newest: boolean; web?: boolean }) {
+export function SearchNavigation({ name, view, newest, web = false, onAsk, askOpen }: {
+  name: string; view: SearchView; newest: boolean; web?: boolean; onAsk?: () => void; askOpen?: boolean;
+}) {
   return <nav className="search-tabs" aria-label="Search sections">
+    {onAsk && <button type="button" className="search-tab ai-tab" aria-expanded={askOpen}
+      aria-controls={askOpen ? 'profile-ask' : undefined} onClick={onAsk}>
+      <Sparkles size={15} aria-hidden="true" /> AI Mode
+    </button>}
     <div className="search-tabs-track">
       {(web ? webViews : mainViews).map((section) => <a key={section} className="search-tab" href={searchViewPath(name, section, !web && newest)}
         aria-current={view === section ? 'page' : undefined}>{viewLabels[section]}</a>)}

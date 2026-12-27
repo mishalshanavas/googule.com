@@ -86,6 +86,8 @@ export function Search({ demoPhoto }: {
     setShareStatus(status === 'Link copied.' ? status : 'Copy the link from the address bar.');
   }
 
+  const toggleAsk = () => setAskOpen((open) => !open);
+
   return <>
     <aside className="search-rail" aria-label="Search shortcuts">
       <Brand size="compact" />
@@ -99,17 +101,18 @@ export function Search({ demoPhoto }: {
     <header className="search-header">
       <Brand size="compact" />
       <SearchBox initial={name} key={name} inputId={searchInputId} askOpen={askOpen}
-        onAsk={profile ? () => setAskOpen((open) => !open) : undefined} />
+        onAsk={toggleAsk} />
       {name && <div className="search-share">
         <button type="button" onClick={copySearchLink} aria-label="Copy search link" title="Copy search link">
           <Share2 size={18} aria-hidden="true" />
         </button>
         <span className="search-share-status" role="status">{shareStatus}</span>
       </div>}
-      {name && <SearchNavigation name={name} view={activeView} newest={newest} web={!!web} />}
+      {name && <SearchNavigation name={name} view={activeView} newest={newest} web={!!web}
+        onAsk={toggleAsk} askOpen={askOpen} />}
     </header>
     <main className="search-main">
-      {askOpen && <ProfileAsk profile={profile} name={name} />}
+      {askOpen && <ProfileAsk profile={profile} name={name} onClose={toggleAsk} />}
       {(!loaded || (name && !lookup && !error)) && <p className="result-stats" role="status">Loading results…</p>}
       {loaded && !name && <p className="result-stats">Enter a name to search for a profile.</p>}
       {error && <p className="error" role="alert">{error}</p>}

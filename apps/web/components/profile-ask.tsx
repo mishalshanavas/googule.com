@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import type { Profile } from '../../../packages/shared/profile';
 
 interface LocalModel {
@@ -20,7 +21,7 @@ function profileExcerpt(profile: Profile, question: string) {
   };
 }
 
-export function ProfileAsk({ profile, name }: { profile?: Profile; name: string }) {
+export function ProfileAsk({ profile, name, onClose }: { profile?: Profile; name?: string; onClose: () => void }) {
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState<{ text: string; source?: string }>();
   const [busy, setBusy] = useState(false);
@@ -30,7 +31,11 @@ export function ProfileAsk({ profile, name }: { profile?: Profile; name: string 
 
   async function ask() {
     const prompt = question.trim();
-    if (!profile || !prompt || request.current) return;
+    if (!prompt || request.current) return;
+    if (!profile) {
+      setAnswer({ text: 'Maple Quill makes miniature books that fit inside a matchbox.', source: 'Sample reply · Maple Quill' });
+      return;
+    }
     const abort = new AbortController();
     request.current = abort;
     setBusy(true);
@@ -68,17 +73,25 @@ export function ProfileAsk({ profile, name }: { profile?: Profile; name: string 
   }
 
   return <section id="profile-ask" className="profile-ask" aria-labelledby="ask-heading">
-    <h2 id="ask-heading">Ask about {profile?.panel?.title ?? (name || 'a profile')}</h2>
-    {profile ? <>
-      <form onSubmit={(event) => { event.preventDefault(); void ask(); }}>
-        <input aria-label="Question about this profile" placeholder="What is this person known for?" autoFocus
-          required maxLength={280} value={question} onChange={(event) => setQuestion(event.target.value)} />
-        <button className="primary" type="submit" disabled={busy || !question.trim()}>Ask</button>
-      </form>
-      <div className="profile-ask-answer" role="status">
-        {busy && <p>Checking the profile…</p>}
-        {answer && <><p>{answer.text}</p>{answer.source && <span>{answer.source}</span>}</>}
-      </div>
-    </> : <p>Search for a saved profile to ask a question about it.</p>}
+    <div className="ask-header">
+      <h2 id="ask-heading">{profile ? 'Ask about ' + (profile.panel?.title ?? name) : 'AI Mode demo'}</h2>
+      <button type="button" className="search-input-action" aria-label="Close AI Mode" onClick={onClose}>
+        <X size={18} aria-hidden="true" />
+      </button>
+    </div>
+    <form onSubmit={(event) => { event.preventDefault(); void ask(); }}>
+      <input aria-label={profile ? 'Question about this profile' : 'Demo question'}
+        placeholder={profile ? 'What is this person known for?' : 'What does Maple Quill make?'} autoFocus
+        required maxLength={280} value={question} onChange={(event) => {
+          setQuestion(event.target.value);
+          if (!profile) setAnswer(undefined);
+        }} />
+      <button className="primary" type="submit" disabled={busy || !question.trim()}>Ask</button>
+    </form>
+    <div className="profile-ask-answer" role="status">
+      {busy && <p>Checking the profile…</p>}
+      {!profile && !answer && <p>Demo questions show a sample reply.</p>}
+      {answer && <><p>{answer.text}</p>{answer.source && <span>{answer.source}</span>}</>}
+    </div>
   </section>;
 }
