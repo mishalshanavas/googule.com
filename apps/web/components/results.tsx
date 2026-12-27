@@ -33,14 +33,24 @@ function ResultSource({ displayUrl, favicon }: { displayUrl: string; favicon?: s
   </div>;
 }
 
-export function ResultCards({ results, start = 0 }: { results: Result[]; start?: number }) {
+function highlightTerms(text: string, terms: Set<string>) {
+  if (!terms.size) return text;
+  return text.split(/([\p{L}\p{M}\p{N}]+)/u).map((part, index) =>
+    terms.has(part.toLowerCase()) ? <strong key={index}>{part}</strong> : part);
+}
+
+export function ResultCards({ results, start = 0, query = '' }: { results: Result[]; start?: number; query?: string }) {
+  const terms = new Set(query.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu));
   return <ol className="result-list" start={start + 1}>
     {results.map((result, index) => <li className="result-card" key={start + index}>
       <ResultSource displayUrl={result.displayUrl} favicon={result.favicon} />
       <h3 className="result-title">{result.url
         ? <a href={result.url} target="_blank" rel="noopener noreferrer">{result.title}</a>
         : <span>{result.title}</span>}</h3>
-      <p className="result-snippet">{result.date && <><time dateTime={result.date}>{result.date}</time> — </>}{result.snippet}</p>
+      <p className="result-snippet">
+        {result.date && <><time dateTime={result.date}>{result.date}</time> — </>}
+        {highlightTerms(result.snippet, terms)}
+      </p>
     </li>)}
   </ol>;
 }

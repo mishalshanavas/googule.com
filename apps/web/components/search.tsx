@@ -122,11 +122,11 @@ export function Search({ demoPhoto }: {
         <div className="results-grid">
           <div className={web ? 'results-column web-results' : 'results-column'}>
             {activeView === 'images' ? <ImageGrid images={web?.images ?? (photo ? [{ title: profile?.panel?.title ?? name, url: photo, thumb: photo }] : [])} /> : <>
-              {results.length > 0 ? <ResultCards results={showQuestions ? pageResults.slice(0, 2) : pageResults} start={start} /> :
+              {results.length > 0 ? <ResultCards results={showQuestions ? pageResults.slice(0, 2) : pageResults} start={start} query={name} /> :
                 <p className="result-stats">No results in {viewLabels[activeView]} for “{name}”.</p>}
               {showQuestions && <>
                 <PeopleAlsoAsk panel={profile.panel} results={profile.results} />
-                {pageResults.length > 2 && <ResultCards results={pageResults.slice(2)} start={2} />}
+                {pageResults.length > 2 && <ResultCards results={pageResults.slice(2)} start={2} query={name} />}
               </>}
               {total > 1 && <nav className="pagination pagination-pages" aria-label="Results pages">
                 {page > 1 && <button onClick={() => goToPage(page - 1)}>Previous</button>}
