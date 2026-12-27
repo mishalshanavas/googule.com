@@ -876,6 +876,18 @@ img { max-width: 100%; }
   .search-input-tools { margin-inline-start: 5px; }
 }
 
+@media (max-width: 300px) {
+  .search-header { padding-inline: 6px; }
+  .search-tabs { gap: 0; }
+  .search-tab, .search-tabs .search-menu > summary { padding-inline: 5px; }
+  .search-header .search-field { padding-inline: 3px; }
+  .search-header .search-field input[name="q"] { padding-inline: 8px 2px; font-size: 15px; }
+  .search-input-tools { margin-inline-start: 3px; gap: 0; }
+  .search-input-action, .search-header .clear-search { width: 30px; min-width: 30px; }
+  .search-ask-action { min-width: 32px; }
+  .home-form .search-field input::placeholder { font-size: 12px; }
+}
+
 .search-field:focus-within {
   border-color: var(--blue);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent);
