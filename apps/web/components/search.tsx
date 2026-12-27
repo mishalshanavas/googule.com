@@ -7,7 +7,7 @@ import { Brand, SearchBox } from './brand';
 import { Challenge } from './challenge';
 import { copyText, responseData, write } from './api';
 import { ProfileAsk } from './profile-ask';
-import { Extras, ImageGrid, KnowledgePanel, PeopleAlsoAsk, RelatedSearches, ResultCards } from './results';
+import { ImageGrid, KnowledgePanel, PeopleAlsoAsk, RelatedSearches, ResultCards } from './results';
 import { SearchNavigation, searchView, searchViewPath, selectResults, viewLabels } from './search-navigation';
 
 const searchInputId = 'results-search-input';
@@ -68,6 +68,8 @@ export function Search({ demoPhoto }: {
   const results = web?.results ?? (profile ? selectResults(profile.results, view, newest) : []);
   const total = Math.ceil(results.length / PAGE_SIZE);
   const start = (page - 1) * PAGE_SIZE;
+  const pageResults = results.slice(start, start + PAGE_SIZE);
+  const showQuestions = profile && view === 'all' && page === 1;
   const query = searchPath(name).slice('/search'.length);
   const approvedPhoto = lookup?.status === 'published' && lookup.hasPhoto ? '/api/photo' + query : undefined;
   const placeholder = profile && demoPhoto?.name === name ? demoPhoto : undefined;
@@ -96,7 +98,8 @@ export function Search({ demoPhoto }: {
     </aside>
     <header className="search-header">
       <Brand size="compact" />
-      <SearchBox initial={name} key={name} inputId={searchInputId} askOpen={askOpen} onAsk={() => setAskOpen((open) => !open)} />
+      <SearchBox initial={name} key={name} inputId={searchInputId} askOpen={askOpen}
+        onAsk={profile ? () => setAskOpen((open) => !open) : undefined} />
       {name && <div className="search-share">
         <button type="button" onClick={copySearchLink} aria-label="Copy search link" title="Copy search link">
           <Share2 size={18} aria-hidden="true" />
@@ -116,8 +119,12 @@ export function Search({ demoPhoto }: {
         <div className="results-grid">
           <div className={web ? 'results-column web-results' : 'results-column'}>
             {activeView === 'images' ? <ImageGrid images={web?.images ?? (photo ? [{ title: profile?.panel?.title ?? name, url: photo, thumb: photo }] : [])} /> : <>
-              {results.length > 0 ? <ResultCards results={results.slice(start, start + PAGE_SIZE)} start={start} /> :
+              {results.length > 0 ? <ResultCards results={showQuestions ? pageResults.slice(0, 2) : pageResults} start={start} /> :
                 <p className="result-stats">No results in {viewLabels[activeView]} for “{name}”.</p>}
+              {showQuestions && <>
+                <PeopleAlsoAsk panel={profile.panel} results={profile.results} />
+                {pageResults.length > 2 && <ResultCards results={pageResults.slice(2)} start={2} />}
+              </>}
               {total > 1 && <nav className="pagination pagination-pages" aria-label="Results pages">
                 {page > 1 && <button onClick={() => goToPage(page - 1)}>Previous</button>}
                 {Array.from({ length: total }, (_, index) => index + 1).map((number) =>
@@ -125,11 +132,7 @@ export function Search({ demoPhoto }: {
                     onClick={() => goToPage(number)}>{number}</button>)}
                 {page < total && <button onClick={() => goToPage(page + 1)}>Next</button>}
               </nav>}
-              {profile && view === 'all' && <>
-                <PeopleAlsoAsk panel={profile.panel} results={profile.results} />
-                <Extras />
-                <RelatedSearches name={name} panel={profile.panel} />
-              </>}
+              {profile && view === 'all' && <RelatedSearches name={name} panel={profile.panel} />}
             </>}
           </div>
           {profile && view === 'all' && <KnowledgePanel panel={profile.panel} photo={photo}

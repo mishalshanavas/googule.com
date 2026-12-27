@@ -18,7 +18,7 @@ const listeningMessage = 'Listening…';
 
 export function SearchInputTools({ onText, onAsk, askOpen }: {
   onText: (text: string) => void;
-  onAsk: () => void;
+  onAsk?: () => void;
   askOpen: boolean;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
@@ -122,7 +122,7 @@ export function SearchInputTools({ onText, onAsk, askOpen }: {
         <circle cx="18.5" cy="18" r="2" />
       </svg>
     </button>
-    <button type="button" className="search-ask-action" aria-label="AI Mode" aria-expanded={askOpen}
+    {onAsk && <button type="button" className="search-ask-action" aria-label="AI Mode" aria-expanded={askOpen}
       aria-controls={askOpen ? 'profile-ask' : undefined}
       onClick={onAsk}>
       <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -131,7 +131,7 @@ export function SearchInputTools({ onText, onAsk, askOpen }: {
         <path d="M15 0q.6 4.4 5 5-4.4.6-5 5-.6-4.4-5-5 4.4-.6 5-5Z" fill="currentColor" />
       </svg>
       <span>AI Mode</span>
-    </button>
+    </button>}
     <span className="search-input-status" role="status">{status}</span>
   </div>;
 }

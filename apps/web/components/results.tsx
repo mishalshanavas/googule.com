@@ -138,19 +138,3 @@ export function RelatedSearches({ name, panel }: { name: string; panel?: Panel }
     </div>
   </section>;
 }
-
-export function Extras() {
-  return <div className="extras">
-    <section className="stories">
-      <h2>Top stories</h2>
-      <article>
-        <span className="display-url">Fiction · The Neighborhood Desk</span>
-        <h3 className="result-title">Ordinary Tuesday receives unexpectedly good reviews</h3>
-      </article>
-      <article>
-        <span className="display-url">Fiction · The Small Print</span>
-        <h3 className="result-title">Local committee adjourns early, everyone home by seven</h3>
-      </article>
-    </section>
-  </div>;
-}

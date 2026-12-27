@@ -1,11 +1,11 @@
 import { ChevronDown } from 'lucide-react';
-import { useEffect, useRef } from 'react';
 import { RESULT_CATEGORIES, isResultCategory, searchPath, webViews, type Result, type ResultCategory } from '../../../packages/shared/profile';
 
 type SearchView = 'all' | 'images' | ResultCategory;
 
 const mainViews = ['all', 'images', 'shopping', 'videos', 'maps', 'short-videos'] as const;
 const moreViews = ['news', 'books'] as const;
+const compactViews = [...mainViews.slice(2), ...moreViews];
 
 export const viewLabels = { all: 'All', images: 'Images', ...RESULT_CATEGORIES } as const;
 
@@ -25,26 +25,21 @@ export function searchViewPath(name: string, view: SearchView, newest: boolean) 
 }
 
 export function SearchNavigation({ name, view, newest, web = false }: { name: string; view: SearchView; newest: boolean; web?: boolean }) {
-  const trackRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const track = trackRef.current;
-    const active = track?.querySelector<HTMLElement>('[aria-current="page"]');
-    if (track && active) track.scrollLeft = Math.max(0, active.offsetLeft + active.offsetWidth - track.clientWidth);
-  }, [view]);
-
   return <nav className="search-tabs" aria-label="Search sections">
-    <div className="search-tabs-track" ref={trackRef}>
+    <div className="search-tabs-track">
       {(web ? webViews : mainViews).map((section) => <a key={section} className="search-tab" href={searchViewPath(name, section, !web && newest)}
         aria-current={view === section ? 'page' : undefined}>{viewLabels[section]}</a>)}
     </div>
     {!web && <>
       <details className="search-menu" name="search-controls">
-        <summary className="search-tab" data-active={view === 'news' || view === 'books' || undefined}>
+        <summary className="search-tab" data-active={view === 'news' || view === 'books' || undefined}
+          data-compact-active={view !== 'all' && view !== 'images' || undefined}>
           More<ChevronDown aria-hidden="true" size={14} />
         </summary>
         <div className="search-menu-links">
-          {moreViews.map((section) => <a key={section} href={searchViewPath(name, section, newest)}
+          {compactViews.map((section) => <a key={section}
+            className={section === 'news' || section === 'books' ? undefined : 'narrow-tab'}
+            href={searchViewPath(name, section, newest)}
             aria-current={view === section ? 'page' : undefined}>{viewLabels[section]}</a>)}
         </div>
       </details>
