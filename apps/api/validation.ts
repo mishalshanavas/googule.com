@@ -94,7 +94,14 @@ export function profileInput(value: unknown): Profile {
   const profile: Profile = { results };
   if (input.panel !== undefined) {
     const panel = record(input.panel, 'Knowledge panel');
+    if (panel.facts !== undefined && (!Array.isArray(panel.facts) || panel.facts.length > 10)) {
+      invalid('Add up to 10 profile facts.');
+    }
     profile.panel = {
+      ...(Array.isArray(panel.facts) && panel.facts.length ? { facts: panel.facts.map(value => {
+        const fact = record(value, 'Profile fact');
+        return { label: field(fact.label, 'Fact label', 60), value: field(fact.value, 'Fact value', 180) };
+      }) } : {}),
       title: field(panel.title, 'Panel title', 100),
       description: field(panel.description, 'Panel description', 600, true),
       ...(panel.subtitle !== undefined && panel.subtitle !== '' ? { subtitle: field(panel.subtitle, 'Panel subtitle', 100) } : {}),

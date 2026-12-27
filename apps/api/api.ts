@@ -1,10 +1,12 @@
+import { spoonRace } from '../../packages/shared/profile-draft';
+import { draftInput, generateDraft, parseDraft } from './profile-draft';
 import { randomUUID } from 'node:crypto';
-import { ID_PATTERN, MAX_PROFILE_BYTES, MAX_UPLOAD_BYTES, firstName, profilePath, searchPath, type EditProfile, type Lookup } from '../../packages/shared/profile';
+import { requestLimit, ID_PATTERN, MAX_UPLOAD_BYTES, firstName, profilePath, searchPath, type EditProfile, type Lookup } from '../../packages/shared/profile';
 import { DEBATE_DURATION, STORIES_PER_PAGE, MAX_QUERY_LENGTH, debatePath, type Debate } from '../../packages/shared/debate';
 import { blockedName, blockedText } from '../../packages/shared/moderation';
 import { FOOTER } from '../../packages/shared/copy';
-import { EDIT_HEADER, createToken, tokenHash, verifyToken, viewerKey, type Action, type VerifyChallenge } from './auth';
-import { sanitizePhoto, type Photos, type MemoryPhotos } from './photos';
+import { agentGrant, verifyAgentGrant, EDIT_HEADER, createToken, tokenHash, verifyToken, viewerKey, type Action, type VerifyChallenge } from './auth';
+import { inlinePhoto, sanitizePhoto, type Photos, type MemoryPhotos } from './photos';
 import { resolveSearch, type DebateRecord, type NameRecord, type SavedProfile, type Store } from './store';
 import { ApiError, nameInput, profileInput, record, searchAliases, uploadId, writeName } from './validation';
 import { colorQuestion, colorTopic } from './color-question';
@@ -14,7 +16,7 @@ import { openAIDebates, validateArgument, type DebateAI } from './debate-ai';
 const NO_CACHE = 'no-store';
 const PUBLIC_CACHE = 'public, max-age=0, s-maxage=60, must-revalidate, stale-if-error=0';
 const fallbackDigest = tokenHash('invalid');
-const limits = { create: 3, upload: 5, report: 10, stance: 5 };
+const limits = { create: 3, upload: 5, report: 10, stance: 5, draft: 5 };
 const debateRoute = /^\/api\/stances\/([0-9a-f-]{36})$/;
 const NOINDEX = { 'x-robots-tag': 'noindex, nofollow' };
 
@@ -51,7 +53,7 @@ async function getJson(req: Request) {
   if (req.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     throw new ApiError(415, 'Send the request as JSON.');
   }
-  const bytes = await getBytes(req, MAX_PROFILE_BYTES + 4096);
+  const bytes = await getBytes(req, requestLimit(new URL(req.url).pathname));
   let parsed: unknown;
   try { parsed = JSON.parse(bytes.toString('utf8')); } catch { throw new ApiError(400, 'Send valid JSON.'); }
   return record(parsed, 'Request');
@@ -98,11 +100,12 @@ interface Config {
   verify: VerifyChallenge;
   localUploads?: MemoryPhotos;
   debateAI?: DebateAI;
+  draftAI?: typeof generateDraft;
   webSearch?: typeof searchWeb;
   now?: () => number;
 }
 
-export function buildApi({ store, photos, origin, ipSecret, verify, localUploads, debateAI = openAIDebates(), webSearch = searchWeb, now = Date.now }: Config) {
+export function buildApi({ store, photos, origin, ipSecret, verify, localUploads, draftAI = generateDraft, debateAI = openAIDebates(), webSearch = searchWeb, now = Date.now }: Config) {
   async function authenticate(id: string, req: Request) {
     const name = await store.nameForId(id);
     const row = name ? await store.lookup(name) : undefined;
@@ -284,6 +287,13 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
     return { state: 'pending' as const, key: await photos.save(await sanitizePhoto(body)) };
   }
 
+  async function profilePhoto(name: string, body: Record<string, unknown>) {
+    if (body.photoBase64 === undefined) return body.uploadId === undefined ? undefined : attach(name, body.uploadId);
+    if (body.uploadId !== undefined) throw new ApiError(400, 'Choose one photo.');
+    const key = await photos.save(await inlinePhoto(body.photoBase64));
+    return { key, state: 'pending' as const };
+  }
+
   async function cleanup(key: string | undefined) {
     if (key) await photos.remove(key).catch(() => {});
   }
@@ -327,7 +337,8 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
           if (path === '/api/preview' && error instanceof ApiError) return preview(origin);
           throw error;
         }
-        const match = blockedName(name) ? { name, row: undefined } : await resolveSearch(store, name);
+        const match = blockedName(name) ? { name, row: undefined } : await resolveSearch(store, name,
+          !(path === '/api/profile' && url.searchParams.get('check') === '1'));
         const { row } = match;
         const lookup = publicView(match.name, row);
         if (path === '/api/preview') return preview(origin, name, lookup);
@@ -369,22 +380,48 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         return json(response);
       }
 
-      if (req.method === 'POST' && path === '/api/profile') {
+      if (req.method === 'POST' && path === '/api/profile-draft') {
+        const body = await getJson(req);
+        if (typeof body.import === 'string') return json(parseDraft(body.import));
+        const input = draftInput(body.name, body.source);
+        await gate(body, verifiedIp, 'draft');
+        return json(await draftAI(input));
+      }
+
+      if (req.method === 'POST' && path === '/api/agent/grant') {
+        const body = await getJson(req);
+        await gate(body, verifiedIp, 'create');
+        const expiresAt = now() + 30 * 60_000;
+        return json({ pass: agentGrant(randomUUID(), expiresAt, ipSecret), expiresAt }, 201);
+      }
+
+      if (req.method === 'POST' && (path === '/api/profile' || path === '/api/agent/profiles')) {
+        const agent = path === '/api/agent/profiles';
+        const id = agent ? verifyAgentGrant(req.headers.get('x-googule-agent'), now(), ipSecret) : randomUUID();
+        if (agent && await store.nameForId(id)) throw new ApiError(409, 'This pass has already published a profile.');
         const body = await getJson(req);
         const name = writeName(body.name);
         const aliases = searchAliases(body.aliases ?? [], name);
-        const profile = profileInput(body.profile);
-        await gate(body, verifiedIp, 'create');
+        const profile = profileInput(agent ? body.profile ?? { results: body.results, panel: body.panel } : body.profile);
+        if (agent) {
+          if (!await store.rate('agent:' + id, Math.ceil(now() / 1000) + 1800, 10)) {
+            throw new ApiError(429, 'Too many attempts. Copy a fresh agent prompt.');
+          }
+          if (body.fun === true) {
+            profile.results.push(spoonRace(String(body.name)));
+            profileInput(profile);
+          }
+        } else await gate(body, verifiedIp, 'create');
         const token = createToken();
-        const id = randomUUID();
-        const photo = body.uploadId === undefined ? undefined : await attach(name, body.uploadId);
+        const photo = await profilePhoto(name, body);
         const entry: SavedProfile = { id, tokenHash: tokenHash(token), revision: 1, profile, aliases, matchName: true, ...(photo ? { photo } : {}) };
         // An ambiguous transport failure may have committed the write. Keep the file in that case.
         if (!await store.create(name, entry)) {
           await cleanup(photo?.key);
-          throw new ApiError(409, 'One of these phrases is already taken or unavailable. Choose another phrase.');
+          throw new ApiError(409, 'This name or topic is already taken. Try a more specific name.');
         }
-        return json({ id, editLink: origin + '/edit/' + id + '#token=' + token }, 201);
+        return json({ id, editLink: origin + '/edit/' + id + '#token=' + token,
+          ...(agent ? { publicLink: origin + profilePath(name), photo: photo?.state } : {}) }, 201);
       }
 
       if (req.method === 'PUT' && edit?.[1] === 'profile') {
@@ -393,13 +430,13 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         if (body.revision !== entry.revision) throw new ApiError(409, 'The profile changed. Reload the editor before trying again.');
         const profile = profileInput(body.profile);
         const aliases = searchAliases(body.aliases ?? entry.aliases ?? [], name);
-        const photo = body.uploadId === undefined ? undefined : await attach(name, body.uploadId);
+        const photo = await profilePhoto(name, body);
         const next: SavedProfile = { ...entry, profile, aliases, revision: entry.revision + 1 };
         if (photo) next.photo = photo;
         if (body.removePhoto === true && !photo) delete next.photo;
         if (!await store.update(name, entry, next)) {
           await cleanup(photo?.key);
-          throw new ApiError(409, 'A phrase is taken or the search changed. Check your phrases or reload the editor.');
+          throw new ApiError(409, 'This profile changed or a name is taken. Reload the editor and try again.');
         }
         if (entry.photo?.key !== next.photo?.key) await cleanup(entry.photo?.key);
         return json({ revision: next.revision, photo: next.photo?.state });

@@ -26,7 +26,7 @@ export function viewerKey(ip: string | undefined, secret: string) {
   return createHmac('sha256', secret).update(canonical).digest('hex');
 }
 
-export type Action = 'create' | 'report' | 'upload' | 'stance';
+export type Action = 'create' | 'report' | 'upload' | 'stance' | 'draft';
 export type VerifyChallenge = (token: string, ip: string, action: Action) => Promise<void>;
 
 export function turnstile(secret: string, hosts: string[], fetcher = fetch): VerifyChallenge {
@@ -51,4 +51,20 @@ export function turnstile(secret: string, hosts: string[], fetcher = fetch): Ver
       throw new ApiError(403, 'Verification expired or failed. Complete a new challenge and retry.');
     }
   };
+}
+
+// The signed UUID is also the new profile ID. The existing atomic ID reservation
+// limits a grant to one profile, including concurrent submissions with different names.
+export function agentGrant(id: string, expires: number, secret: string) {
+  const payload = id + '.' + expires;
+  return payload + '.' + createHmac('sha256', secret).update('profile-create:' + payload).digest('base64url');
+}
+
+export function verifyAgentGrant(value: string | null, now: number, secret: string) {
+  const match = /^([a-f0-9-]{36})\.(\d{13})\.[A-Za-z0-9_-]{43}$/.exec(value ?? '');
+  if (!value || !match || Number(match[2]) <= now ||
+      !timingSafeEqual(Buffer.from(value), Buffer.from(agentGrant(match[1], Number(match[2]), secret)))) {
+    throw new ApiError(403, 'Invalid or expired agent pass. Copy a fresh prompt on the Create page.');
+  }
+  return match[1];
 }

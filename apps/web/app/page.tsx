@@ -6,7 +6,7 @@ export default function Home() {
   return <main className="home">
     <header className="home-bar">
       <nav aria-label="Googule links">
-        <a className="signin" href="/create">Create a search</a>
+        <a className="signin" href="/create">Create a profile</a>
       </nav>
     </header>
     <div className="home-center">

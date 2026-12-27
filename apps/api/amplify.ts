@@ -1,3 +1,4 @@
+import { requestLimit } from '../../packages/shared/profile';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage } from 'node:http';
@@ -58,7 +59,7 @@ async function handle(req: IncomingMessage) {
     let size = 0;
     for await (const chunk of req) {
       size += chunk.length;
-      if (size > 16 * 1024) return new Response(null, { status: 413 });
+      if (size > requestLimit(url.pathname)) return new Response(null, { status: 413 });
       chunks.push(chunk);
     }
     const body = Buffer.concat(chunks);

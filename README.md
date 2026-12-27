@@ -2,6 +2,14 @@
 
 Googule is a parody search engine for saved profiles and short debates. It accepts copied search URLs such as `https://googule.com/search?q=mishal&oq=mishal` and uses the first `q`. Visitors can create profiles from the homepage and receive a private edit link. When no saved profile or active debate matches, standard searches show linked web and reference results. Tavily provides web results through limited keyless access, or you can set `TAVILY_API_KEY` as a server-side secret. Wikipedia and Wiktionary provide reference results.
 
+Create a profile with one name or topic. Search also handles reordered names, common question wording, small spelling errors and details from results or the knowledge panel. For example, a profile for Nova Rook can match “tell me about Nova Rook”, “Rook Nova” and “Nova cartographer” when its details support that match. Exact names take priority. Equally strong candidates fall back to ordinary search.
+
+The Create page opens on **External agent**. Copy the private prompt into a trusted agent with HTTP access. A verified browser requests a 30-minute pass from `POST /api/agent/grant`. Anyone holding the pass can publish one new profile immediately. The prompt asks the agent to confirm the draft with you first. A remote agent needs a publicly reachable site. For localhost or chat-only agents, expand **Import JSON instead** and use the draft-only prompt.
+
+Agents send `POST /api/agent/profiles` with JSON fields `name`, `results`, optional `panel`, optional `fun` and optional `photoBase64`. Supply the pass in `X-Googule-Agent` and the lowercase hex SHA-256 of the exact JSON bytes in `X-Googule-Content-SHA256`. Photo data must be standard base64 without a data URL prefix, from a still JPG, PNG or WebP up to 1 MB and 16 megapixels. The server returns a public link and private edit link on success. Photos await review.
+
+Googule AI drafts profiles from public HTTPS links or a pasted bio using the server’s OpenAI key. Links enable domain-filtered web search. Some social sites restrict access, so review the draft against the original sources. Manual editor supports attaching a photo directly when publishing or saving changes.
+
 Type `set : pineapple belongs on pizza` to choose a side. Use `set:yes pineapple belongs on pizza` to start a For debate or use `set:no` for Against. Multiple debates can be active across all browsers for up to 24 hours each. Publishing the same topic again replaces that debate and retires its share link. Other topics remain active. A failed publication leaves the current debate in place. The creator can end it early. Ending or expiring a debate never restores an older one.
 
 ## Local development

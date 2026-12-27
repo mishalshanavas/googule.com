@@ -1,3 +1,4 @@
+import { discoverProfile, profileKeys } from './profile-match';
 import { phraseKey, type Profile } from '../../packages/shared/profile';
 import type { Argument, Side } from '../../packages/shared/debate';
 
@@ -47,6 +48,7 @@ export interface DebateEntry {
 }
 
 export interface Store {
+  profileCandidates(keys: string[]): Promise<Set<string>>;
   debateEntries(now: number): Promise<DebateEntry[]>;
   debate(id: string): Promise<DebateRecord | undefined>;
   reserveDebate(id: string, draft: DebateDraft, now: number): Promise<boolean>;
@@ -69,7 +71,7 @@ export function phraseKeys(name: string, entry: SavedProfile) {
   return keys;
 }
 
-export async function resolveSearch(store: Store, query: string) {
+export async function resolveSearch(store: Store, query: string, discover = true) {
   const exact = await store.lookup(query);
   if (exact?.entry || exact?.hidden) return { name: query, row: exact };
   const key = phraseKey(query);
@@ -81,7 +83,8 @@ export async function resolveSearch(store: Store, query: string) {
     const row = await store.lookup(name);
     if (row?.entry && phraseKeys(name, row.entry).has(key)) return { name, row };
   }
-  return { name: query, row: exact };
+  const found = discover && await discoverProfile(store, query);
+  return found || { name: query, row: exact };
 }
 
 export class MemoryStore implements Store {
@@ -91,6 +94,10 @@ export class MemoryStore implements Store {
   }
   private readonly debates = new Map<string, DebateRecord>();
   readonly names = new Map<string, NameRecord>();
+  private readonly buckets = new Map<string, Set<string>>();
+  async profileCandidates(keys: string[]) {
+    return new Set(keys.flatMap(key => [...(this.buckets.get(key) ?? [])]));
+  }
   private readonly ids = new Map<string, string>();
   private readonly reporters = new Set<string>();
   private readonly rates = new Map<string, { count: number; expires: number }>();
@@ -155,6 +162,11 @@ export class MemoryStore implements Store {
     if (!this.indexPhrases(name, entry)) return false;
     this.names.set(name, { ...existing, entry });
     this.ids.set(entry.id, name);
+    for (const key of profileKeys(name)) {
+      const bucket = this.buckets.get(key) ?? new Set<string>();
+      bucket.add(name);
+      this.buckets.set(key, bucket);
+    }
     return true;
   }
 

@@ -1,3 +1,4 @@
+import { profileKeys } from './profile-match';
 import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, PutCommand, TransactWriteCommand, UpdateCommand, type TransactWriteCommandInput } from '@aws-sdk/lib-dynamodb';
 import { DEBATE_DURATION, type Argument } from '../../packages/shared/debate';
@@ -115,10 +116,24 @@ export class DynamoStore implements Store {
     return (await this.read('#id:' + id))?.name as string | undefined;
   }
 
+  async profileCandidates(keys: string[]) {
+    const rows = await Promise.all(keys.map(key => this.read(key)));
+    return new Set(rows.flatMap(row => [...(row?.members as Set<string> ?? [])]));
+  }
+
   private phraseWrites(name: string, next: SavedProfile, previous?: SavedProfile) {
     const before = previous ? phraseKeys(name, previous) : new Set<string>();
     const after = phraseKeys(name, next);
     const writes: NonNullable<TransactWriteCommandInput['TransactItems']> = [];
+    // The name is immutable. ADD is idempotent and indexes legacy profiles on edit.
+    for (const key of profileKeys(name)) {
+      writes.push({ Update: {
+        TableName: this.table, Key: { pk: key },
+        UpdateExpression: 'ADD #members :names',
+        ExpressionAttributeNames: { '#members': 'members' },
+        ExpressionAttributeValues: { ':names': new Set([name]) },
+      } });
+    }
     for (const key of after) {
       if (before.has(key)) continue;
       writes.push({ Update: {

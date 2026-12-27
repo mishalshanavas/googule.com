@@ -45,7 +45,7 @@ function fixture(config: Partial<Parameters<typeof buildApi>[0]> = {}) {
   function create(name = 'a sample', extra: object = {}) {
     return request('/api/profile', 'POST', { name, profile: example, challenge: 'create', ...extra });
   }
-  return { request, create, handle, store };
+  return { request, create, handle, store, photos };
 }
 
 test('names use the first decoded q and normalize whitespace and case', () => {
@@ -710,4 +710,118 @@ test('global debates coexist and only the matching topic is replaced or ended', 
   assert.equal((await search('are pineapples blue?')).debate.id, purple.id);
   await request('/api/stances/' + purple.id, 'PUT', {}, undefined, purple.auth);
   assert.equal((await search('are pineapples blue?')).status, 'missing');
+});
+
+test('one profile name supports conversational, reordered and misspelled searches without reserving variants', async () => {
+  const { request, create } = fixture();
+  const profile = demoProfiles['Nova Rook'];
+  const created = await (await create('Nova Rook', { profile })).json();
+  const find = async (q: string) => (await request('/api' + searchPath(q))).json();
+  for (const q of ['tell me about Nova Rook', 'Rook Nova', 'who is Nvoa Rook?', 'NovaRook', 'nova rook cloud cartographer',
+    'Nova cartographer', 'what is nova rook known for?', 'what is Nova Rook’s current project?']) {
+    assert.deepEqual((await find(q)).profile, profile, q);
+  }
+  for (const q of ['Nova', 'Nova Rook recipes', 'Nova Rock concert', 'who is not Nova Rook']) {
+    assert.equal((await find(q)).status, 'missing', q);
+  }
+  assert.equal((await (await request('/api/profile?q=rook+nova&check=1')).json()).status, 'missing');
+  const token = new URL(created.editLink).hash.slice(7);
+  const changed = { ...profile, panel: { ...profile.panel!, subtitle: 'Ceramic sculptor' } };
+  assert.equal((await request('/api/profile/' + created.id, 'PUT', { profile: changed, revision: 1 }, undefined,
+    { 'x-googule-edit-token': token })).status, 200);
+  assert.equal((await find('nova cartographer')).status, 'missing');
+  assert.deepEqual((await find('nova sculptor')).profile, changed);
+  for (const ip of ['192.0.2.1', '192.0.2.2', '192.0.2.3']) {
+    await request('/api/report', 'POST', { name: 'nova sculptor', challenge: 'report' }, ip);
+  }
+  assert.equal((await find('nova rook')).status, 'unavailable');
+  assert.equal((await find('nova sculptor')).status, 'missing');
+});
+
+test('ambiguous profile matches fall back and exact names always win', async () => {
+  const { request, create } = fixture();
+  const find = async (q: string) => (await request('/api' + searchPath(q))).json();
+  for (const name of ['Mira Stone', 'Mira Stoke']) {
+    await create(name, { profile: { ...example, panel: { title: name, description: 'Landscape painter' } } });
+  }
+  assert.equal((await find('Mira painter')).status, 'missing');
+  assert.equal((await find('Mira Stole')).status, 'missing');
+  assert.equal((await find('Mira Stone')).profile.panel.title, 'Mira Stone');
+  assert.equal((await create('Mira Stole')).status, 201);
+  assert.deepEqual((await find('Mira Stole')).profile, example);
+});
+
+test('drafts require verification, accept public links and never publish without a separate submission', async () => {
+  let calls = 0;
+  const { request } = fixture({ draftAI: async input => {
+    calls++;
+    assert.deepEqual(input.domains, ['portfolio.example']);
+    return { name: 'June Lake', ...example };
+  } });
+  const draft = (source: string, challenge = 'draft') => request('/api/profile-draft', 'POST', { source, name: '', challenge });
+  const url = 'https://portfolio.example/work';
+  assert.equal((await draft(url, 'create')).status, 403);
+  assert.equal((await draft('https://127.0.0.1/admin')).status, 400);
+  assert.equal((await draft('https://user:pass@portfolio.example')).status, 400);
+  assert.equal((await draft(url)).status, 200);
+  assert.equal(calls, 1);
+  assert.equal((await (await request('/api/profile?q=june+lake')).json()).status, 'missing');
+});
+
+test('agent import validates profile content without AI and strips untrusted fields', async () => {
+  const { request } = fixture({ draftAI: async () => { throw new Error('unexpected generation'); } });
+  const submit = (content: string) => request('/api/profile-draft', 'POST', { import: content });
+  assert.equal((await submit('not json')).status, 400);
+  assert.equal((await submit(JSON.stringify({name: 'June Lake', results: []}))).status, 400);
+  const draft = { name: 'June Lake', ...example };
+  const imported = await submit('```json\n' + JSON.stringify({ ...draft, editLink: 'secret' }) + '\n```');
+  assert.deepEqual(await imported.json(), draft);
+  assert.equal((await (await request('/api/profile?q=june+lake')).json()).status, 'missing');
+});
+
+test('an agent pass creates one profile, attaches a sanitized private photo and cannot be replayed', async () => {
+  const { request, store, photos } = fixture();
+  const grant = (challenge: string) => request('/api/agent/grant', 'POST', { challenge });
+  assert.equal((await grant('upload')).status, 403);
+  const { pass } = await (await grant('create')).json();
+  const submit = (name: string, photoBase64: string, key = pass) => request('/api/agent/profiles', 'POST',
+    { name, ...example, photoBase64, fun: true }, '192.0.2.42', { 'x-googule-agent': key });
+  const png = await sharp({create:{width:800,height:400,channels:3,background:'green'}}).png().toBuffer();
+  assert.equal((await submit('Maple Lake', 'abcd', pass + 'x')).status, 403);
+  assert.equal((await submit('Maple Lake', 'abcd')).status, 422);
+  const responses = await Promise.all(['Maple Lake','Mesa Bay'].map(name => submit(name, png.toString('base64'))));
+  assert.deepEqual(responses.map(res => res.status).sort(), [201, 409]);
+  const created = await responses.find(res => res.status === 201)!.json();
+  assert.equal(created.photo, 'pending');
+  assert.ok(created.editLink.includes('#token='));
+  const name = (await store.nameForId(created.id))!;
+  const row = (await store.lookup(name))!.entry!;
+  assert.match(row.profile.results.at(-1)!.title, /spoon race/);
+  const image = await sharp(await photos.fetch(row.photo!.key)).metadata();
+  assert.equal(image.width, 600);
+  assert.equal(image.format, 'webp');
+  assert.equal((await request('/api/photo?' + new URLSearchParams({ q: name }))).status, 404);
+  assert.equal((await submit('Another name', png.toString('base64'))).status, 409);
+});
+
+test('expired agent passes cannot publish', async () => {
+  let now = Date.now();
+  const { request } = fixture({ now: () => now });
+  const {pass, expiresAt} = await (await request('/api/agent/grant', 'POST', {challenge:'create'})).json();
+  now = expiresAt;
+  assert.equal((await request('/api/agent/profiles', 'POST', { name: 'Nova Quill', ...example }, undefined, { 'x-googule-agent': pass })).status, 403);
+});
+
+test('the editor can send a photo with create, replace it and remove it without an upload grant', async () => {
+  const {create, request, store, photos} = fixture();
+  const photoBase64 = (await sharp({create:{width:200,height:150,channels:3,background:'blue'}}).jpeg().toBuffer()).toString('base64');
+  const {id,editLink} = await (await create('Sea Quill', {photoBase64})).json();
+  const previous = (await store.lookup('sea quill'))!.entry!.photo!;
+  const edit = (revision: number, extra: object) => request('/api/profile/' + id, 'PUT', {
+    profile: example, revision, ...extra,
+  }, undefined, {'x-googule-edit-token':new URL(editLink).hash.slice(7)});
+  assert.equal((await (await edit(1, {photoBase64})).json()).photo, 'pending');
+  assert.equal(await photos.fetch(previous.key), undefined);
+  assert.equal((await edit(2, {removePhoto:true})).status, 200);
+  assert.equal((await store.lookup('sea quill'))!.entry!.photo, undefined);
 });

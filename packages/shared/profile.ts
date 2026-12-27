@@ -111,3 +111,8 @@ export function searchSubmissionPath(query: string) {
     filters: 'none',
   });
 }
+
+// Leave room for a 1 MB base64 photo alongside the standard profile payload.
+export function requestLimit(path: string) {
+  return /^\/api\/(?:agent\/profiles|profile(?:\/[a-f0-9-]{36})?)$/.test(path) ? 1_350_000 : 16 * 1024;
+}

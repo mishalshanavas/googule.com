@@ -69,3 +69,23 @@ export class MemoryPhotos implements Photos {
   async fetch(key: string) { return this.files.get(key); }
   async remove(key: string) { this.files.delete(key); }
 }
+
+export async function inlinePhoto(value: unknown) {
+  if (typeof value !== 'string' || !value || value.length > 1_333_336 ||
+      value.length % 4 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(value)) {
+    throw new ApiError(400, 'Send the image as standard base64 without a data URL prefix.');
+  }
+  const bytes = Buffer.from(value, 'base64');
+  if (bytes.length > 1_000_000) throw new ApiError(413, 'Resize the image to 1 MB or less.');
+  try {
+    const image = sharp(bytes, { limitInputPixels: 16_000_000, failOn: 'warning' });
+    const meta = await image.metadata();
+    if (!['jpeg', 'png', 'webp'].includes(meta.format ?? '') || (meta.pages ?? 1) !== 1) throw new Error();
+    for (const width of [600, 420]) {
+      const encoded = await image.clone().rotate().resize(width, width, { fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 76 }).toBuffer();
+      if (encoded.length <= MAX_UPLOAD_BYTES) return encoded;
+    }
+  } catch { /* Never expose decoder errors. */ }
+  throw new ApiError(422, 'Choose a still JPG, PNG or WebP photo under 16 megapixels.');
+}
