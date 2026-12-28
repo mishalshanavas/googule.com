@@ -1,44 +1,36 @@
 'use client';
 
 import { useState } from 'react';
-import { ChevronDown, Copy, LoaderCircle } from 'lucide-react';
-import { PlayfulPicker } from './playful-picker';
-import { agentPrompt, type DraftPreview } from '../../../packages/shared/profile-draft';
+import { LoaderCircle } from 'lucide-react';
+import type { DraftPreview } from '../../../packages/shared/profile-draft';
 import { write } from './api';
-import { AgentPublisher } from './agent-publisher';
 import { Challenge } from './challenge';
 
-export function ProfileAssistant({ mode, name, aliases, onApply, onBusy, taken }: {
-  mode: 'manual' | 'ai' | 'agent';
+export function ProfileAssistant({ mode, name, onApply, onBusy, taken }: {
+  mode: 'manual' | 'ai';
   name: string;
-  aliases: string[];
   onApply: (draft: DraftPreview) => boolean;
   onBusy: (busy: boolean) => void;
   taken: boolean;
 }) {
   const [source, setSource] = useState('');
-  const [response, setResponse] = useState('');
-  const [fun, setFun] = useState<string[]>([]);
   const [challenge, setChallenge] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [copied, setCopied] = useState('');
-  const agent = mode === 'agent';
-  const prompt = agentPrompt(name, source);
-
   async function prepare() {
     if (busy) return;
     setBusy(true);
     onBusy(true);
     setError('');
     try {
-      const data = await write<DraftPreview>('/api/profile-draft', agent ? { import: response } : { name, source, challenge });
-      if (onApply({ ...data, name: name.trim() || data.name })) setResponse('');
+      const data = await write<DraftPreview>('/api/profile-draft', { name, source, challenge });
+      onApply({ ...data, name: name.trim() || data.name });
     } catch (failure) {
       setError((failure as Error).message);
     } finally {
-      if (!agent) { setChallenge(''); setAttempt(value => value + 1); }
+      setChallenge('');
+      setAttempt(value => value + 1);
       setBusy(false);
       onBusy(false);
     }
@@ -46,40 +38,18 @@ export function ProfileAssistant({ mode, name, aliases, onApply, onBusy, taken }
 
   if (mode === 'manual') return null;
   return <section className="editor-fields">
-      <label htmlFor="draft-source">{agent ? 'Public links or bio (optional)' : 'Portfolio link or bio'}</label>
+      <label htmlFor="draft-source">Portfolio link or bio</label>
       <textarea id="draft-source" rows={4} maxLength={6000} value={source} disabled={busy}
         placeholder="Paste a public link or write a short bio"
         onChange={event => { setSource(event.target.value); setError(''); }} />
-      {agent ? <>
-        <PlayfulPicker name={name} disabled={busy} selected={({ id }) => fun.includes(id)}
-          toggle={({ id }) => setFun(fun.includes(id) ? fun.filter(value => value !== id) : [...fun, id])} />
-        <AgentPublisher name={name} aliases={aliases} source={source} fun={fun} disabled={busy || taken} onBusy={onBusy}/>
-        <details className="optional-fields">
-          <summary>Import JSON <ChevronDown size={16}/></summary>
-          <div className="editor-fields">
-            <p>For agents without HTTP access, copy this prompt and paste the JSON response below.</p>
-            <button type="button" disabled={busy} onClick={async () => {
-              try { await navigator.clipboard.writeText(prompt); setCopied(prompt); }
-              catch { setError('Select the prompt below to copy it manually.'); }
-            }}><Copy size={16}/>{copied === prompt ? 'Copied' : 'Copy draft prompt'}</button>
-            <details><summary>View prompt <ChevronDown size={16}/></summary><pre>{prompt}</pre></details>
-            <textarea value={response} disabled={busy} onChange={event => { setResponse(event.target.value); setError(''); }}
-              aria-label="Agent JSON" placeholder="Paste your agent’s JSON response" rows={5} maxLength={15000} />
-            <button type="button" className="solid" disabled={busy || !response.trim()} onClick={prepare}>
-              {busy ? 'Checking…' : 'Review import'}
-            </button>
-          </div>
-        </details>
-      </> : <>
-        <p>Use up to three public links. Googule AI looks for a photo and sends your bio and page links to OpenAI.</p>
-        <Challenge action="draft" key={attempt} onToken={setChallenge} />
-        <div className="editor-actions">
-          <button type="button" className="solid" disabled={busy || !challenge || !source.trim() || taken} onClick={prepare}>
-            {busy ? <><LoaderCircle className="draft-spinner" size={16}/>Creating profile…</> :
-              'Generate draft'}
-          </button>
-        </div>
-      </>}
-    {error && <p role="alert">{error}</p>}
+      <p>Add up to three public links. Googule AI looks for photos and may follow two related links. Your bio, links and short page excerpts go to OpenAI.</p>
+      <Challenge action="draft" key={attempt} onToken={setChallenge} />
+      <div className="editor-actions">
+        <button type="button" className="solid" disabled={busy || !challenge || !source.trim() || taken} onClick={prepare}>
+          {busy ? <><LoaderCircle className="draft-spinner" size={16}/>Creating profile…</> :
+            'Generate draft'}
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
   </section>;
 }

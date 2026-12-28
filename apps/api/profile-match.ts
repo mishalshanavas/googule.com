@@ -81,7 +81,14 @@ export async function discoverProfile(store: Store, query: string) {
     return match && !blockedName(name) ? [{ name, ...match }] : [];
   }).sort((a, b) => b.score - a.score);
   const candidates = await Promise.all(ranked.slice(0, 8).map(async candidate => {
-    const row = await store.lookup(candidate.name);
+    let row = await store.lookup(candidate.name);
+    let owner = candidate.name;
+    // A renamed profile keeps its original storage key and report history.
+    if (row?.phraseOwner && !row.hidden && !row.entry) {
+      owner = row.phraseOwner;
+      row = await store.lookup(owner);
+      if (row?.entry?.searchName?.toLowerCase() !== candidate.name || blockedName(owner)) return;
+    }
     if (!row?.entry || row.hidden) return;
     const profile = row.entry.profile;
     if (candidate.partial) {
@@ -89,7 +96,7 @@ export async function discoverProfile(store: Store, query: string) {
       const titles = [profile.panel?.title ?? '', ...profile.results.map(result => result.title)];
       if (!titles.some(title => (' ' + words(title).join(' ') + ' ').includes(' ' + identity + ' '))) return;
     }
-    if (supports(profile, candidate.extras)) return { name: candidate.name, row, score: candidate.score };
+    if (supports(profile, candidate.extras)) return { name: owner, row, score: candidate.score };
   }));
   const matches = candidates.filter(candidate => candidate !== undefined);
   const best = matches[0];

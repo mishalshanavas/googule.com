@@ -140,5 +140,5 @@ export function searchSubmissionPath(query: string) {
 export function requestLimit(path: string) {
   // Draft text may use four UTF-8 bytes per character, or contain escaped JSON.
   if (path === '/api/profile-draft') return 32 * 1024;
-  return /^\/api\/(?:agent\/profiles|profile(?:\/[a-f0-9-]{36})?)$/.test(path) ? 1_350_000 : 16 * 1024;
+  return /^\/api\/profile(?:\/[a-f0-9-]{36})?$/.test(path) ? 1_350_000 : 16 * 1024;
 }

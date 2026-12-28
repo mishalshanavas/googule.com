@@ -79,11 +79,12 @@ function highlightTerms(text: string, terms: Set<string>) {
     terms.has(part.toLowerCase()) ? <strong key={index}>{part}</strong> : part);
 }
 
-export function ResultCards({ results, start = 0, query = '' }: { results: Result[]; start?: number; query?: string }) {
+export function ResultCards({ results, start = 0, query = '', onEdit }: { results: Result[]; start?: number; query?: string; onEdit?: (index: number) => void }) {
   const terms = new Set(query.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu));
   return <ol className="result-list" start={start + 1}>
     {results.map((result, index) => <li className="result-card" key={start + index}>
-      <ResultSource displayUrl={result.displayUrl} favicon={result.favicon} url={result.url} />
+      {onEdit && <button type="button" className="preview-edit" onClick={() => onEdit(index)} aria-label={'Edit preview result ' + (index + 1)}>Edit</button>}
+      {result.displayUrl && <ResultSource displayUrl={result.displayUrl} favicon={result.favicon} url={result.url} />}
       <h3 className="result-title">{result.url
         ? <a href={result.url} target="_blank" rel="noopener noreferrer">{result.title}</a>
         : <span>{result.title}</span>}</h3>
@@ -131,7 +132,7 @@ export function KnowledgePanel({ panel, photo, extraPhotos = [], photoLabel, inS
       <p>{panel.description}</p>
       {panel.source && <p className="knowledge-source">{panel.source}</p>}
       {!!panel.facts?.length && <dl className="knowledge-facts">
-        {panel.facts.map((fact) => <div key={fact.label}>
+        {panel.facts.map((fact, index) => <div key={index}>
           <dt>{fact.label}</dt>
           <dd>{fact.value}</dd>
         </div>)}

@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import Home from '../apps/web/app/page';
+import { creationMode } from '../apps/web/components/creation-methods';
 import { SearchBox } from '../apps/web/components/brand';
 import { RelatedSearches, ResultCards } from '../apps/web/components/results';
 import { SearchNavigation, searchView, selectResults } from '../apps/web/components/search-navigation';
@@ -153,4 +155,17 @@ test('playful results identify the joke without showing a fake source address', 
   const html = renderToStaticMarkup(createElement(ResultCards, { results }));
   assert.match(html, /Playful result/);
   assert.doesNotMatch(html, /playground\.example/);
+});
+
+test('the homepage links to every creation method and keeps the accent on the u', () => {
+  const html = renderToStaticMarkup(createElement(Home));
+  assert.match(html, /class="brand-accent">u<\/span>/);
+  for (const mode of ['ai', 'manual', 'import']) {
+    assert.ok(html.includes('href="/create?mode=' + mode + '"'));
+    assert.equal(creationMode(mode), mode);
+  }
+  assert.doesNotMatch(html, /Your agent|mode=agent/i);
+  assert.equal(creationMode('agent'), 'ai');
+  assert.equal(creationMode(null), 'ai');
+  assert.equal(creationMode('unknown'), 'ai');
 });

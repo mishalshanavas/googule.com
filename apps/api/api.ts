@@ -1,11 +1,10 @@
-import { playfulResults } from '../../packages/shared/profile-draft';
 import { draftInput, generateDraft, parseDraft } from './profile-draft';
 import { randomUUID } from 'node:crypto';
-import { requestLimit, MAX_PHOTOS, ID_PATTERN, MAX_UPLOAD_BYTES, firstName, profilePath, searchPath, type EditProfile, type Lookup } from '../../packages/shared/profile';
+import { requestLimit, normalizeName, phraseKey, MAX_PHOTOS, ID_PATTERN, MAX_UPLOAD_BYTES, firstName, profilePath, searchPath, type EditProfile, type Lookup } from '../../packages/shared/profile';
 import { DEBATE_DURATION, STORIES_PER_PAGE, MAX_QUERY_LENGTH, debatePath, type Debate } from '../../packages/shared/debate';
 import { blockedName, blockedText } from '../../packages/shared/moderation';
 import { FOOTER } from '../../packages/shared/copy';
-import { agentGrant, verifyAgentGrant, EDIT_HEADER, createToken, tokenHash, verifyToken, viewerKey, type Action, type VerifyChallenge } from './auth';
+import { EDIT_HEADER, createToken, tokenHash, verifyToken, viewerKey, type Action, type VerifyChallenge } from './auth';
 import { inlinePhoto, sanitizePhoto, type Photos, type MemoryPhotos } from './photos';
 import { resolveSearch, type DebateEntry, type DebateRecord, type NameRecord, type Photo, type SavedProfile, type Store } from './store';
 import { ApiError, nameInput, profileInput, record, searchAliases, uploadId, writeName } from './validation';
@@ -388,7 +387,8 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         }
         const { row } = match;
         const lookup = publicView(match.name, row);
-        if (path === '/api/preview') return preview(origin, match.name, lookup);
+        const primary = lookup.status === 'published' ? row?.entry?.searchName ?? match.name : match.name;
+        if (path === '/api/preview') return preview(origin, primary, lookup);
         // The editor only needs the current status. Avoid sending someone else's results.
         if (check) {
           return json({ status: lookup.status });
@@ -403,7 +403,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
           }
           // Keep the original query in the search box, but target the matched record for actions.
           if (lookup.status === 'published' && url.searchParams.get('canonical') === '1') {
-            return json({ ...lookup, canonicalName: match.name });
+            return json({ ...lookup, canonicalName: normalizeName(primary) });
           }
           return json(lookup);
         }
@@ -423,7 +423,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
       if (read && edit?.[1] === 'edit') {
         const { name, entry } = await authenticate(edit[2], req);
         const response: EditProfile = {
-          id: entry.id, name, revision: entry.revision, profile: entry.profile,
+          id: entry.id, name: entry.searchName ?? name, revision: entry.revision, profile: entry.profile,
           aliases: entry.aliases, matchName: entry.matchName, photo: entry.photo?.state, photoCount: photoKeys(entry.photo).length,
         };
         return json(response);
@@ -437,50 +437,24 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         return json(await draftAI(input));
       }
 
-      if (req.method === 'POST' && path === '/api/agent/grant') {
-        const body = await getJson(req);
-        await gate(body, verifiedIp, 'create');
-        const expiresAt = now() + 30 * 60_000;
-        return json({ pass: agentGrant(randomUUID(), expiresAt, ipSecret), expiresAt }, 201);
-      }
-
-      if (req.method === 'POST' && (path === '/api/profile' || path === '/api/agent/profiles')) {
-        const agent = path === '/api/agent/profiles';
-        const id = agent ? verifyAgentGrant(req.headers.get('x-googule-agent'), now(), ipSecret) : randomUUID();
-        if (agent && await store.nameForId(id)) throw new ApiError(409, 'This pass has already published a profile.');
+      if (req.method === 'POST' && path === '/api/profile') {
         const body = await getJson(req);
         const name = writeName(body.name);
         const aliases = searchAliases(body.aliases ?? [], name);
-        const profile = profileInput(agent ? body.profile ?? { results: body.results, panel: body.panel } : body.profile);
-        if (agent) {
-          if (!await store.rate('agent:' + id, Math.ceil(now() / 1000) + 1800, 10)) {
-            throw new ApiError(429, 'Too many attempts. Copy a fresh agent prompt.');
-          }
-          if (body.fun === true || Array.isArray(body.fun)) {
-            const options = playfulResults(String(body.name));
-            const selected = body.fun === true ? ['spoon'] : body.fun;
-            if (selected.length > options.length || selected.some(id => !options.some(option => option.id === id))) {
-              throw new ApiError(400, 'Choose a valid playful result.');
-            }
-            for (const { id, result } of options) {
-              if (selected.includes(id) && !profile.results.some(item => item.displayUrl === result.displayUrl)) {
-                profile.results.push(result);
-              }
-            }
-            profileInput(profile);
-          }
-        } else await gate(body, verifiedIp, 'create');
+        const profile = profileInput(body.profile);
+        await gate(body, verifiedIp, 'create');
+        const id = randomUUID();
         const token = createToken();
         const photo = await profilePhoto(name, body);
-        const entry: SavedProfile = { id, tokenHash: tokenHash(token), revision: 1, profile, aliases, matchName: true, ...(photo ? { photo } : {}) };
+        const entry: SavedProfile = { id, tokenHash: tokenHash(token), revision: 1, profile, aliases, matchName: true,
+          searchName: String(body.name).trim().replace(/\s+/gu, ' '), ...(photo ? { photo } : {}) };
         // An ambiguous transport failure may have committed the write. Keep the file in that case.
         if (!await store.create(name, entry)) {
           await cleanupRemoved(photoKeys(photo), []);
           throw new ApiError(409, aliases.length ? 'This name or a keyword is already taken. Try a more specific phrase.'
             : 'This name or topic is already taken. Try a more specific name.');
         }
-        return json({ id, editLink: origin + '/edit/' + id + '#token=' + token,
-          ...(agent ? { publicLink: origin + profilePath(name), photo: photo?.state } : {}) }, 201);
+        return json({ id, editLink: origin + '/edit/' + id + '#token=' + token }, 201);
       }
 
       if (req.method === 'PUT' && edit?.[1] === 'profile') {
@@ -488,14 +462,20 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         const body = await getJson(req);
         if (body.revision !== entry.revision) throw new ApiError(409, 'The profile changed. Reload the editor before trying again.');
         const profile = profileInput(body.profile);
-        const aliases = searchAliases(body.aliases ?? entry.aliases ?? [], name);
+        // Keep the storage key, reports and private edit link stable across name changes.
+        const primary = body.name === undefined ? entry.searchName ?? name : String(body.name).trim().replace(/\s+/gu, ' ');
+        const normalized = body.name === undefined ? normalizeName(primary) : writeName(body.name);
+        if (normalized !== name && blockedName(phraseKey(normalized))) throw new ApiError(422, 'Choose another name.');
+        const aliases = searchAliases(body.aliases ?? entry.aliases ?? [], normalized).filter(alias => alias !== name);
         const photo = await profilePhoto(name, body, entry.photo);
         const next: SavedProfile = { ...entry, profile, aliases, revision: entry.revision + 1 };
+        if (normalized !== name || entry.matchName) next.searchName = primary;
+        else delete next.searchName;
         if (photo) next.photo = photo;
         else delete next.photo;
         if (!await store.update(name, entry, next)) {
           await cleanupRemoved(photoKeys(photo), photoKeys(entry.photo));
-          throw new ApiError(409, 'This profile changed or a keyword is taken. Check your keywords or reload the editor.');
+          throw new ApiError(409, 'The name or a keyword is taken, or this profile changed. Check the name and keywords or reload.');
         }
         await cleanupRemoved(photoKeys(entry.photo), photoKeys(photo));
         return json({ revision: next.revision, photo: next.photo?.state, photoCount: photoKeys(photo).length });

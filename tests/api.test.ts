@@ -863,20 +863,7 @@ test('all playful headlines are distinct, clearly fictional and publishable toge
   assert.equal((await create('Mishal Shanavas', { profile: { results: choices.map(item => item.result) } })).status, 201);
 });
 
-test('agent publishing appends only the selected playful results once', async () => {
-  const { request, store } = fixture();
-  const { pass } = await (await request('/api/agent/grant', 'POST', { challenge: 'create' })).json();
-  const submit = (fun: string[]) => request('/api/agent/profiles', 'POST',
-    { name: 'June Lake', ...example, fun }, undefined, { 'x-googule-agent': pass });
-  assert.equal((await submit(['unknown'])).status, 400);
-  assert.equal((await submit(['spoon', 'plane', 'spoon'])).status, 201);
-  const results = (await store.lookup('june lake'))!.entry!.profile.results;
-  assert.equal(results.length, 3);
-  assert.match(results[1].title, /spoon race/);
-  assert.match(results[2].title, /Paper plane/);
-});
-
-test('agent import validates profile content without AI and strips untrusted fields', async () => {
+test('JSON import validates profile content without AI and strips untrusted fields', async () => {
   const { request } = fixture({ draftAI: async () => { throw new Error('unexpected generation'); } });
   const submit = (content: string) => request('/api/profile-draft', 'POST', { import: content });
   assert.equal((await submit('not json')).status, 400);
@@ -887,37 +874,14 @@ test('agent import validates profile content without AI and strips untrusted fie
   assert.equal((await (await request('/api/profile?q=june+lake')).json()).status, 'missing');
 });
 
-test('an agent pass creates one profile, attaches a sanitized private photo and cannot be replayed', async () => {
-  const { request, store, photos } = fixture();
-  const grant = (challenge: string) => request('/api/agent/grant', 'POST', { challenge });
-  assert.equal((await grant('upload')).status, 403);
-  const { pass } = await (await grant('create')).json();
-  const submit = (name: string, photoBase64: string, key = pass) => request('/api/agent/profiles', 'POST',
-    { name, ...example, photoBase64, fun: true }, '192.0.2.42', { 'x-googule-agent': key });
-  const png = await sharp({create:{width:800,height:400,channels:3,background:'green'}}).png().toBuffer();
-  assert.equal((await submit('Maple Lake', 'abcd', pass + 'x')).status, 403);
-  assert.equal((await submit('Maple Lake', 'abcd')).status, 422);
-  const responses = await Promise.all(['Maple Lake','Mesa Bay'].map(name => submit(name, png.toString('base64'))));
-  assert.deepEqual(responses.map(res => res.status).sort(), [201, 409]);
-  const created = await responses.find(res => res.status === 201)!.json();
-  assert.equal(created.photo, 'approved');
-  assert.ok(created.editLink.includes('#token='));
-  const name = (await store.nameForId(created.id))!;
-  const row = (await store.lookup(name))!.entry!;
-  assert.match(row.profile.results.at(-1)!.title, /spoon race/);
-  const image = await sharp(await photos.fetch(row.photo!.key)).metadata();
-  assert.equal(image.width, 600);
-  assert.equal(image.format, 'webp');
-  assert.equal((await request('/api/photo?' + new URLSearchParams({ q: name }))).status, 200);
-  assert.equal((await submit('Another name', png.toString('base64'))).status, 409);
-});
-
-test('expired agent passes cannot publish', async () => {
-  let now = Date.now();
-  const { request } = fixture({ now: () => now });
-  const {pass, expiresAt} = await (await request('/api/agent/grant', 'POST', {challenge:'create'})).json();
-  now = expiresAt;
-  assert.equal((await request('/api/agent/profiles', 'POST', { name: 'Nova Quill', ...example }, undefined, { 'x-googule-agent': pass })).status, 403);
+test('retired grant and publishing endpoints are unavailable and creation still requires verification', async () => {
+  const { request, store } = fixture();
+  const body = { name: 'June Lake', profile: example };
+  for (const route of ['/api/agent/grant', '/api/agent/profiles']) {
+    assert.equal((await request(route, 'POST', { ...body, challenge: 'create' })).status, 404);
+  }
+  assert.equal((await request('/api/profile', 'POST', body)).status, 400);
+  assert.equal((await store.lookup('june lake'))?.entry, undefined);
 });
 
 test('the editor can send a photo with create, replace it and remove it without an upload grant', async () => {
@@ -1096,4 +1060,35 @@ test('gallery validates the whole selection, changes the main photo and cleans u
   assert.equal((await edit(2, [])).status, 200);
   assert.equal((await read(0)).status, 404);
   for (const key of keys) assert.equal(await photos.fetch(key), undefined);
+});
+
+test('renaming a profile keeps its original link, edit credentials and reports while reserving its new search name', async () => {
+  const { create, request } = fixture();
+  const { id, editLink } = await (await create('River Studio', { aliases: ['river notes'] })).json();
+  await create('Another Studio');
+  const auth = { 'x-googule-edit-token': new URL(editLink).hash.slice(7) };
+  const profile = { ...example, panel: { ...example.panel, source: 'Studio notes' } };
+  const save = (name: string, revision: number) => request('/api/profile/' + id, 'PUT', { name, profile, revision }, undefined, auth);
+  const find = (name: string) => request('/api' + searchPath(name) + '&canonical=1');
+  assert.equal((await save('Another Studio', 1)).status, 409);
+  assert.equal((await save('Taylor Swift', 1)).status, 422);
+  assert.equal((await save('River Works', 1)).status, 200);
+  assert.equal((await save('Other', 1)).status, 409);
+  assert.equal((await create('River Works')).status, 409);
+  for (const term of ['river studio', 'river works', 'river notes']) {
+    const data = await (await find(term)).json();
+    assert.equal(data.canonicalName, 'river works');
+    assert.equal(data.profile.panel.source, 'Studio notes');
+  }
+  const edit = await (await request('/api/edit/' + id, 'GET', undefined, undefined, auth)).json();
+  assert.equal(edit.name, 'River Works');
+  await request('/api/report', 'POST', { name: 'River Works', challenge: 'report' }, '192.0.2.11');
+  assert.equal((await save('Copper Shore', 2)).status, 200);
+  assert.equal((await (await find('tell me about Copper Shore')).json()).canonicalName, 'copper shore');
+  assert.equal((await (await find('River Works')).json()).status, 'missing');
+  for (const ip of ['192.0.2.12', '192.0.2.13']) {
+    await request('/api/report', 'POST', { name: 'Copper Shore', challenge: 'report' }, ip);
+  }
+  assert.equal((await (await find('River Studio')).json()).status, 'unavailable');
+  assert.equal((await (await find('Copper Shore')).json()).status, 'unavailable');
 });

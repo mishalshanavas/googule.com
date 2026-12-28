@@ -1,5 +1,5 @@
 import { discoverProfile, profileKeys } from './profile-match';
-import { phraseKey, type Profile } from '../../packages/shared/profile';
+import { normalizeName, phraseKey, type Profile } from '../../packages/shared/profile';
 import type { Argument, Side } from '../../packages/shared/debate';
 
 export interface Photo {
@@ -14,6 +14,7 @@ export interface SavedProfile {
   revision: number;
   profile: Profile;
   aliases?: string[];
+  searchName?: string;
   matchName?: true;
   photo?: Photo;
 }
@@ -68,6 +69,10 @@ export function phraseKeys(name: string, entry: SavedProfile) {
   const keys = new Set(entry.aliases?.map(phraseKey));
   // Older records never reserved a keyword key. An ordinary edit must not require one.
   if (entry.matchName) keys.add(phraseKey(name));
+  if (entry.searchName) {
+    keys.add(normalizeName(entry.searchName));
+    keys.add(phraseKey(entry.searchName));
+  }
   keys.delete(name);
   return keys;
 }
@@ -75,6 +80,12 @@ export function phraseKeys(name: string, entry: SavedProfile) {
 export async function resolveSearch(store: Store, query: string, discover = true) {
   const exact = await store.lookup(query);
   if (exact?.entry || exact?.hidden) return { name: query, row: exact };
+  if (exact?.phraseOwner) {
+    const owner = await store.lookup(exact.phraseOwner);
+    if (owner?.entry && phraseKeys(exact.phraseOwner, owner.entry).has(query)) {
+      return { name: exact.phraseOwner, row: owner };
+    }
+  }
   const quoted = /^"([^"]+)"$/u.exec(query);
   if (quoted) {
     const phrase = quoted[1].trim();
@@ -85,7 +96,7 @@ export async function resolveSearch(store: Store, query: string, discover = true
   const normalized = key === query ? exact : await store.lookup(key);
   if (normalized?.entry || normalized?.hidden) return { name: key, row: normalized };
   const name = normalized?.phraseOwner;
-  if (name) {
+  if (name && key !== query) {
     const row = await store.lookup(name);
     if (row?.entry && phraseKeys(name, row.entry).has(key)) return { name, row };
   }

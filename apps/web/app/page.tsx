@@ -1,12 +1,21 @@
 import { demoProfiles } from '../../../packages/shared/demo-profiles';
 import { profilePath } from '../../../packages/shared/profile';
+import { ChevronDown } from 'lucide-react';
+import { creationMethods } from '../components/creation-methods';
 import { Brand, SearchBox } from '../components/brand';
 
 export default function Home() {
   return <main className="home">
     <header className="home-bar">
       <nav aria-label="Googule links">
-        <a className="signin" href="/create">Create a profile</a>
+        <button type="button" className="signin" popoverTarget="create-profile">Create a profile <ChevronDown size={16} aria-hidden="true" /></button>
+        <div id="create-profile" className="create-menu" popover="auto" role="group" aria-label="Creation method">
+          {creationMethods.map(({id, label, hint, icon: Icon}) =>
+            <a key={id} href={'/create?mode=' + id}>
+              <Icon size={17} aria-hidden="true" />
+              <span>{label}<small>{hint}</small></span>
+            </a>)}
+        </div>
       </nav>
     </header>
     <div className="home-center">

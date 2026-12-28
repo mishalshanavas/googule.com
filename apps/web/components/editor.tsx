@@ -9,6 +9,7 @@ import { ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Download, Check, ChevronDown
 import { ProfileAssistant } from './profile-assistant';
 import { PlayfulPicker } from './playful-picker';
 import { playfulResults, type DraftPreview, type DraftPhoto } from '../../../packages/shared/profile-draft';
+import { creationMode, type CreationMode } from './creation-methods';
 import { ProfileDashboard } from './profile-dashboard';
 
 const emptyResult: Result = { title: '', displayUrl: '', snippet: '' };
@@ -47,12 +48,16 @@ function getEditToken(id: string) {
 }
 
 export function Editor({ editing = false }: { editing?: boolean }) {
-  const [mode, setMode] = useState<'agent' | 'ai' | 'manual'>(editing ? 'manual' : 'ai');
+  const [mode, setMode] = useState<CreationMode>(editing ? 'manual' : 'ai');
   const [review, setReview] = useState(false);
+  const [linkedSources, setLinkedSources] = useState<string[]>([]);
   const [suggestions, setSuggestions] = useState<DraftPhoto[]>([]);
   const [gallery, setGallery] = useState<(number | string)[]>([]);
   const [generated, setGenerated] = useState(false);
   const [active, setActive] = useState(editing ? -1 : 0);
+  const [mobilePreview, setMobilePreview] = useState(false);
+  const hiddenPanel = useRef<Panel | undefined>(undefined);
+  const livePane = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = useState('');
   const [importError, setImportError] = useState('');
   const [assisting, setAssisting] = useState(false);
@@ -124,7 +129,9 @@ export function Editor({ editing = false }: { editing?: boolean }) {
 
   useEffect(() => {
     if (!editing) {
-      setName(firstName(new URLSearchParams(location.search)).slice(0, MAX_NAME_LENGTH));
+      const params = new URLSearchParams(location.search);
+      setName(firstName(params).slice(0, MAX_NAME_LENGTH));
+      setMode(creationMode(params.get('mode')));
       setLoaded(true);
       return;
     }
@@ -152,6 +159,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
         setKeywords(data.aliases ?? []);
         setTagText('');
         setProfile(data.profile);
+        setActive(data.profile.results.length === 1 ? 0 : -1);
       } catch (err) {
         if (!controller.signal.aborted) setError((err as Error).message);
       } finally {
@@ -251,10 +259,12 @@ export function Editor({ editing = false }: { editing?: boolean }) {
       const keepPrivate = edit?.photo === 'pending' && !gallery.length;
       if (edit) {
         const updated = await write<Pick<EditProfile, 'revision' | 'photo' | 'photoCount'>>('/api/profile/' + edit.id, {
-          profile, aliases, revision: edit.revision,
+          name, profile, aliases, revision: edit.revision,
           ...(keepPrivate ? { removePhoto: removal, publishPhoto: publishPhoto && !removal } : { gallery }),
         }, 'PUT', token);
-        setEdit({ ...edit, ...updated, photo: updated.photo, profile, aliases });
+        setEdit({ ...edit, ...updated, name: name.trim(), photo: updated.photo, profile, aliases });
+        setKeywords(aliases);
+        setTagText('');
         setGallery(Array.from({ length: updated.photo === 'approved' ? updated.photoCount ?? 1 : 0 }, (_, i) => i));
         setRemoval(false);
         setReview(false);
@@ -280,14 +290,14 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   }, [loaded, mode, review, link]);
 
   const pictures = gallery.map(item => typeof item === 'number'
-    ? '/api/photo' + searchPath(name).slice(7) + '&index=' + item + '&v=' + edit?.revision
+    ? '/api/photo' + searchPath(edit?.name ?? name).slice(7) + '&index=' + item + '&v=' + edit?.revision
     : 'data:image/webp;base64,' + item);
 
-  const title = link ? 'Profile published' : review ? 'Review profile' : editing ? 'Edit profile' : 'Create a profile';
+  const title = link ? 'Profile published' : review ? 'Review profile' : editing ? 'Edit profile' : mode === 'import' ? 'Import JSON' : 'Create a profile';
   const status = query && !editing ? (checkedName === query && availability ? availability : 'checking') : undefined;
   const taken = status === 'published' || status === 'unavailable';
   const canSave = profile.results.length > 0 && !!query && !busy && !processing && !taken && !tagError && status !== 'checking' && !link && (editing || !!challenge);
-  const publicUrl = profilePath(name);
+  const publicUrl = profilePath(edit?.name ?? name);
   const availabilityText = {
     checking: 'Checking availability…',
     missing: 'Available',
@@ -327,12 +337,14 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   const facts = panel?.facts ?? [];
   function applyDraft(draft: DraftPreview) {
     if ((populated || gallery.length) && !window.confirm('Replace your current profile and photos with this draft?')) return false;
+    setLinkedSources(draft.linkedSources ?? []);
     setSuggestions(draft.photos ?? []);
     setGallery(draft.photos?.length === 1 ? [draft.photos[0].base64] : []);
     setFilter('');
     setGenerated(true);
     setReview(true);
     setName(draft.name);
+    hiddenPanel.current = undefined;
     setProfile({ results: draft.results, panel: draft.panel });
     setMode('manual');
     setActive(-1);
@@ -355,6 +367,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
 
   function changeName(next: string) {
     setName(next);
+    if (profile.panel && normalizeName(profile.panel.title) === query) setPanel('title', next);
     // Keep untouched joke templates in sync without overwriting hand-written copy.
     if (!profile.results.some(item => item.displayUrl.startsWith('playground.example/'))) return;
     const before = playfulResults(name);
@@ -368,10 +381,10 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   const nameField = <div className="editor-field">
     <div className="editor-row">
       <label htmlFor="profile-name">Name or topic{!manual && ' (optional)'}</label>
-      <span id="availability" role="status">{editing ? 'Read only' : status && availabilityText[status]}</span>
+      <span id="availability" role="status">{editing ? (query !== normalizeName(edit?.name ?? '') && 'Original link stays active') : status && availabilityText[status]}</span>
     </div>
     <input id="profile-name" aria-describedby="availability" aria-invalid={taken} placeholder={manual ? 'What should people search for?' : 'Infer from link or bio'}
-      required={manual} pattern={/^(?!\s*#).*[\p{L}\p{N}].*$/u.source} readOnly={editing}
+      required={manual} pattern={/^(?!\s*#).*[\p{L}\p{N}].*$/u.source}
       disabled={assisting || busy} maxLength={MAX_NAME_LENGTH} value={name} onChange={event => changeName(event.target.value)} />
   </div>;
   const tagsField = <div className="editor-field search-tags">
@@ -395,12 +408,19 @@ export function Editor({ editing = false }: { editing?: boolean }) {
     <p id="tag-help">{tagText.trim() && aliases.length === savedKeywords.length
       ? 'This name or keyword is already included.' : 'Separate search phrases with commas.'}</p>
     {savedKeywords.length > 0 && <div className="keyword-list">
-      {savedKeywords.map(keyword => <button type="button" key={keyword} disabled={busy || assisting}
+      {savedKeywords.map(keyword => <span key={keyword}>
+        <button type="button" disabled={busy || assisting || !!tagText.trim()} aria-label={'Edit keyword ' + keyword}
+          onClick={() => {
+            setKeywords(savedKeywords.filter(item => item !== keyword));
+            setTagText(keyword);
+            document.getElementById('search-tags')?.focus();
+          }}>{keyword}</button>
+        <button type="button" disabled={busy || assisting}
         aria-label={'Remove keyword ' + keyword} onClick={() => {
           setKeywords(savedKeywords.filter(item => item !== keyword));
           setMessage('');
           setError('');
-        }}>{keyword}<X size={13}/></button>)}
+        }}><X size={13}/></button></span>)}
     </div>}
     {tagError && <p role="alert">{tagError}</p>}
   </div>;
@@ -453,6 +473,25 @@ export function Editor({ editing = false }: { editing?: boolean }) {
       setError('');
     }} />;
 
+  const showLive = loaded && manual && !review && !link && (!editing || !!edit);
+  function followResult(index: number) {
+    const pane = livePane.current;
+    if (!pane) return;
+    const card = pane.querySelectorAll<HTMLElement>('.result-card')[index];
+    pane.scrollTop = card ? card.offsetTop : 0;
+  }
+  useEffect(() => { if (showLive) followResult(active); }, [active, showLive]);
+
+  function editResult(index: number) {
+    setFilter('');
+    setActive(index);
+    requestAnimationFrame(() => {
+      const input = document.getElementById('title-' + index);
+      input?.focus({ preventScroll: true });
+      input?.scrollIntoView({ block: 'center' });
+    });
+  }
+
   const displayName = panel?.title && normalizeName(panel.title) === query ? panel.title : name;
   return <ProfileDashboard mode={mode} editing={editing} locked={!loaded || (editing && !edit)}
     published={!!link} review={review} disabled={busy || assisting || processing} importFile={importFile}
@@ -462,6 +501,18 @@ export function Editor({ editing = false }: { editing?: boolean }) {
         {populated && query && <button className="outline-action" type="button" onClick={exportFile}
           title="Download profile text without photos, keywords or private link"><Download size={15}/>Export JSON</button>}
       </div>
+      {showLive && <aside className={'live-preview' + (mobilePreview ? ' preview-open' : '')} aria-label="Live preview">
+        <button type="button" className="toggle-preview" aria-expanded={mobilePreview}
+          onClick={() => { setMobilePreview(!mobilePreview); requestAnimationFrame(() => followResult(active)); }}>
+          <Eye size={16}/>{mobilePreview ? 'Hide live preview' : 'Live preview'}
+        </button>
+        <div className="editor-row"><h2>Live preview</h2><span>{name.trim()}</span></div>
+        <div ref={livePane} className="live-body" tabIndex={0} aria-label="Preview of search results">
+          <KnowledgePanel panel={panel} photo={pictures[0]} extraPhotos={pictures.slice(1)} />
+          {populated ? <ResultCards results={profile.results} query={query} onEdit={editResult} /> :
+            <p>Enter a result to see how it will appear in search.</p>}
+        </div>
+      </aside>}
       {importError && <p role="alert">{importError}</p>}
       {!loaded ? <p role="status">Loading…</p> : link ? <section className="published-profile">
         <p>Your results are online. {gallery.length > 0 && 'Your photos are public.'}</p>
@@ -470,14 +521,31 @@ export function Editor({ editing = false }: { editing?: boolean }) {
           <button onClick={async () => setMessage(await copyText(location.origin + publicUrl))}><Copy size={16}/>Copy search link</button>
         </div>
         <h2>Private edit link</h2>
-        <p>Save this link to edit your keywords, results, knowledge panel and photo later. Anyone with the link can make changes. Your published name is fixed.</p>
+        <p>Save this link to edit your keywords, results, knowledge panel and photo later. Anyone with the link can make changes. Your original search link keeps working if you change the name.</p>
         <input aria-label="Private edit link" id="private-link" readOnly value={link} onFocus={event => event.currentTarget.select()} />
         <div className="editor-actions">
           <button onClick={async () => setMessage(await copyText(link))}><Copy size={16}/>Copy edit link</button>
           <a href={link}>Edit profile <ArrowRight size={16}/></a>
         </div>
         <p role="status">{message}</p>
-      </section> : editing && !edit ? <p role="alert">{error}</p> : <form noValidate inert={busy} aria-busy={busy} onSubmit={save} onChange={() => {
+      </section> : editing && !edit ? <p role="alert">{error}</p> : <form noValidate onFocus={event => {
+        const field = event.target;
+        if (field.matches('input:not(.sr-only), textarea, select')) {
+          requestAnimationFrame(() => {
+            if (document.activeElement !== field) return;
+            const bounds = field.getBoundingClientRect();
+            const top = Math.max(44, document.querySelector('.live-preview .toggle-preview')?.getBoundingClientRect().bottom ?? 0,
+              mobilePreview && window.innerWidth < 1100 ? livePane.current?.getBoundingClientRect().bottom ?? 0 : 0);
+            const bottom = field.closest('form')?.querySelector(':scope > .editor-actions')?.getBoundingClientRect().top;
+            if (bounds.top < top + 8 || bounds.bottom > (bottom ?? innerHeight - 56) - 8) {
+              field.scrollIntoView({ block: 'center' });
+            }
+          });
+        }
+        const row = field.closest<HTMLElement>('.result-record');
+        if (row) followResult(Number(row.dataset.index));
+        else if (field.closest('#identity, #photo, #panel')) followResult(-1);
+      }} inert={busy} aria-busy={busy} onSubmit={save} onChange={() => {
         setMessage('');
         setError('');
       }}>
@@ -485,6 +553,10 @@ export function Editor({ editing = false }: { editing?: boolean }) {
           {generated ? nameField : <div className="review-query"><Search size={18}/>{name.trim()}</div>}
           {tagsField}
           {generated && <>
+            {linkedSources.length > 0 && <details className="optional-fields">
+              <summary>Related pages read ({linkedSources.length})<ChevronDown size={15}/></summary>
+              {linkedSources.map(url => <p key={url}><a href={url} rel="noopener noreferrer" target="_blank">{url}</a></p>)}
+            </details>}
             <h2>Photos <small>{gallery.length} / {MAX_PHOTOS}</small></h2>
             {photoControls}
             {playfulMenu}
@@ -505,12 +577,21 @@ export function Editor({ editing = false }: { editing?: boolean }) {
             </button>
           </div>
         </section> : <>
-          <section className="identity" id="identity">
+          {(mode === 'ai' || manual) && <section className="identity" id="identity">
             {nameField}
             {tagsField}
-          </section>
-          {!editing && <ProfileAssistant mode={mode} name={name} aliases={aliases} onApply={applyDraft} onBusy={setAssisting} taken={taken || !!tagError}/>}
-          {!manual && populated && <button className="resume-draft" type="button" disabled={assisting}
+          </section>}
+          {mode === 'import' && <section className="editor-fields">
+            <label htmlFor="draft-file">Choose a profile draft to review before publishing.</label>
+            <input id="draft-file" type="file" accept=".json,application/json" disabled={assisting} onChange={event => {
+              const file = event.target.files?.[0];
+              if (file) void importFile(file);
+              event.target.value = '';
+            }}/>
+            <p role="status">{assisting ? 'Reading draft…' : 'JSON file, up to 32 KB'}</p>
+          </section>}
+          {!editing && mode !== 'import' && <ProfileAssistant mode={mode} name={name} onApply={applyDraft} onBusy={setAssisting} taken={taken || !!tagError}/>}
+          {mode === 'ai' && populated && <button className="resume-draft" type="button" disabled={assisting}
             onClick={() => { setMode('manual'); setError(''); }}>
             <ArrowLeft size={16}/>Return to your draft
           </button>}
@@ -524,13 +605,13 @@ export function Editor({ editing = false }: { editing?: boolean }) {
                 <button className="solid" type="button" disabled={profile.results.length >= MAX_RESULTS}
                   onClick={() => addResult({ ...emptyResult })}><Plus size={16}/>Add result</button>
               </div>
-              {profile.results.length > 1 && <>
+              {profile.results.length > 0 && <>
                 <div className="record-columns" aria-hidden="true"><span>Title</span><span>Source</span><span>Category</span><span>Actions</span></div>
                 {!matching.some(Boolean) && <p role="status">No matching results. <button type="button" onClick={() => setFilter('')}>Clear filter</button></p>}
               </>}
               {profile.results.map((result, index) => <div className="result-record" key={index} data-index={index}
                 hidden={profile.results.length > 1 && !matching[index] && index !== active}>
-                <details className="result-entry" open={profile.results.length === 1 || active === index}>
+                <details className="result-entry" open={active === index}>
                 <summary onClick={event => { event.preventDefault(); setActive(active === index ? -1 : index); }}>
                   <span><ChevronDown size={15}/>{resultSite(result.displayUrl) && <img alt="" width={16} height={16} src={resultSite(result.displayUrl)?.favicon}/>}
                     <span>{result.title || 'Result ' + (index + 1)}</span></span>
@@ -553,19 +634,17 @@ export function Editor({ editing = false }: { editing?: boolean }) {
                     <textarea id={'snippet-' + index} required rows={3} maxLength={320} placeholder="What will people find on this page?"
                       value={result.snippet} onChange={event => setResult(index, 'snippet', event.target.value)} />
                   </div>
-                  <details className="extra-fields">
-                    <summary>Category and date <ChevronDown size={15}/></summary>
-                    <div className="editor-pair">
-                      <label>Category<select value={result.category ?? ''} onChange={event => setResult(index, 'category', event.target.value)}>
+                  <div className="editor-pair extra-fields">
+                    <label>Category<select value={result.category ?? ''} onChange={event => setResult(index, 'category', event.target.value)}>
                         <option value="">General</option>
                         {Object.entries(RESULT_CATEGORIES).map(([category, label]) => <option key={category} value={category}>{label}</option>)}
-                      </select></label>
-                      <label>Date (optional)<input type="date" value={result.date ?? ''} onChange={event => setResult(index, 'date', event.target.value)} /></label>
-                    </div>
-                  </details>
+                    </select></label>
+                    <label>Date (optional)<input type="date" value={result.date ?? ''} onChange={event => setResult(index, 'date', event.target.value)} /></label>
+                  </div>
                 </div>
                 </details>
                 <div className="result-controls">
+                  <button type="button" aria-label={'Edit result ' + (index + 1)} onClick={() => editResult(index)}><PenLine size={15}/></button>
                   <button type="button" aria-label="Move result up" disabled={index === 0} onClick={() => moveResult(index, -1)}><ArrowUp size={16}/></button>
                   <button type="button" aria-label="Move result down" disabled={index === profile.results.length - 1} onClick={() => moveResult(index, 1)}><ArrowDown size={16}/></button>
                   <button type="button" aria-label="Remove result" onClick={() => {
@@ -585,13 +664,16 @@ export function Editor({ editing = false }: { editing?: boolean }) {
             <details id="panel" className="optional-fields">
               <summary><Search size={17}/>Knowledge panel <span>{panel ? 'Added' : 'Optional'}</span><ChevronDown size={16}/></summary>
               <div className="editor-fields">
-                <label className="option"><input type="checkbox" checked={!!panel} onChange={event => setProfile({
-                  ...profile, panel: event.target.checked ? { ...emptyPanel, title: name.trim() } : undefined,
-                })}/>Show a summary beside the results</label>
+                <label className="option"><input type="checkbox" checked={!!panel} onChange={event => {
+                  if (!event.target.checked) hiddenPanel.current = panel;
+                  setProfile({ ...profile, panel: event.target.checked
+                    ? hiddenPanel.current ?? { ...emptyPanel, title: name.trim() } : undefined });
+                }}/>Show a summary beside the results</label>
                 {panel && <>
                   <label>Panel title<input required pattern={/.*\S.*/.source} maxLength={100} value={panel.title} onChange={event => setPanel('title', event.target.value)} /></label>
                   <label>Subtitle (optional)<input maxLength={100} value={panel.subtitle ?? ''} onChange={event => setPanel('subtitle', event.target.value)} /></label>
                   <label>Description<textarea required maxLength={600} rows={3} value={panel.description} onChange={event => setPanel('description', event.target.value)} /></label>
+                  <label>Source (optional)<input maxLength={180} value={panel.source ?? ''} onChange={event => setPanel('source', event.target.value)} /></label>
                   {facts.map((fact, index) => <div className="fact-row" key={index}>
                     <input aria-label={'Fact ' + (index + 1) + ' label'} placeholder="Fact name" required pattern={/.*\S.*/.source} maxLength={60}
                       value={fact.label} onChange={event => setPanel('facts', facts.map((item, i) => i === index ? { ...item, label: event.target.value } : item))} />
@@ -606,7 +688,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
             {error && <p role="alert">{error}</p>}
             <p role="status">{message}</p>
             <div className="editor-actions">
-              {editing && <a href={publicUrl}>View search</a>}
+              {editing && <a href={publicUrl} target="_blank" rel="noopener noreferrer">View search</a>}
               <button className={editing ? undefined : 'solid'} type="submit" disabled={taken || !!tagError || processing || !profile.results.length}>
                 <Eye size={17}/>{editing ? 'Preview' : 'Review profile'}
               </button>

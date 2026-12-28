@@ -102,6 +102,7 @@ export function profileInput(value: unknown): Profile {
         const fact = record(value, 'Profile fact');
         return { label: field(fact.label, 'Fact label', 60), value: field(fact.value, 'Fact value', 180) };
       }) } : {}),
+      ...(panel.source !== undefined && panel.source !== '' ? { source: field(panel.source, 'Panel source', 180) } : {}),
       title: field(panel.title, 'Panel title', 100),
       description: field(panel.description, 'Panel description', 600, true),
       ...(panel.subtitle !== undefined && panel.subtitle !== '' ? { subtitle: field(panel.subtitle, 'Panel subtitle', 100) } : {}),
