@@ -1,9 +1,11 @@
 'use client';
 
+import { ArrowUp, SquarePen, Share2 } from 'lucide-react';
+import { ProfileHighlights, ProfileLinks } from './profile-highlights';
 import { useEffect, useRef, useState } from 'react';
-import { firstName, MAX_NAME_LENGTH, PAGE_SIZE, profilePath, searchPath } from '../../../packages/shared/profile';
+import { firstName, MAX_NAME_LENGTH, PAGE_SIZE, searchPath } from '../../../packages/shared/profile';
 import { STORIES_PER_PAGE, debateCommand, debatePath, type SearchResponse } from '../../../packages/shared/debate';
-import { demoProfiles } from '../../../packages/shared/demo-profiles';
+import { demoProfiles, sampleEditor, sampleName, sampleSearch } from '../../../packages/shared/demo-profiles';
 import { Brand, SearchBox } from './brand';
 import { Challenge } from './challenge';
 import { copyText, responseData, write } from './api';
@@ -21,7 +23,6 @@ function isReference(result: { displayUrl: string }) {
 }
 
 const searchInputId = 'results-search-input';
-const sampleName = 'Maple Quill';
 const sample = demoProfiles[sampleName].panel;
 
 function SearchPlaceholder({ view }: { view: ReturnType<typeof searchView> }) {
@@ -51,13 +52,13 @@ function SampleSearch() {
     <header className="overview-header"><h2 id="sample-search-heading">Sample search</h2></header>
     <h3 className="overview-query">{sampleName}</h3>
     <p className="overview-summary">{sample?.description}</p>
-    <a className="overview-ask" href={profilePath(sampleName)}>Try this search</a>
+    <a className="overview-ask" href={sampleSearch}>Preview this example</a>
   </section>;
 }
 
-export function Search({ demoPhoto }: {
-  demoPhoto?: { name: string; src: string; alt: string };
-}) {
+export function Search({ examplePhotos }: { examplePhotos: string[] }) {
+  const [example, setExample] = useState(false);
+  const basePath = example ? sampleSearch : undefined;
   const [name, setName] = useState('');
   const [startingDebate, setStartingDebate] = useState(false);
   const [view, setView] = useState<ReturnType<typeof searchView>>('all');
@@ -90,6 +91,13 @@ export function Search({ demoPhoto }: {
     setView(searchView(params));
     setNewest(params.get('sort') === 'newest');
     setLoaded(true);
+    if (!q && !params.has('debate') && params.get('template') === 'maple-quill') {
+      setExample(true);
+      setName(sampleName);
+      setLookup({ status: 'published', profile: demoProfiles[sampleName], hasPhoto: true, photoCount: examplePhotos.length });
+      document.title = sampleName + ' · Googule';
+      return;
+    }
     if (starting || (!q && direct === null)) return;
     if (q) document.title = q + ' · Googule';
     let abort: AbortController | undefined;
@@ -175,7 +183,7 @@ export function Search({ demoPhoto }: {
       window.removeEventListener('storage', sync);
       window.removeEventListener('pageshow', restore);
     };
-  }, []);
+  }, [examplePhotos]);
 
   const profileName = lookup?.status === 'published' ? lookup.canonicalName ?? name : name;
 
@@ -228,13 +236,16 @@ export function Search({ demoPhoto }: {
   }, [total, lookup]);
   const start = (page - 1) * PAGE_SIZE;
   const pageResults = results.slice(start, start + PAGE_SIZE);
-  const showQuestions = profile && view === 'all' && page === 1;
+  const showProfile = profile && view === 'all';
+  const showQuestions = showProfile && page === 1;
+  const stories = showQuestions && !newest
+    ? pageResults.slice(1).filter(result => result.category === 'news').slice(0, 4) : [];
+  const remaining = pageResults.slice(1).filter(result => !stories.includes(result));
   const query = searchPath(profileName).slice('/search'.length);
   const approvedPhoto = lookup?.status === 'published' && lookup.hasPhoto ? '/api/photo' + query : undefined;
-  const placeholder = profile && demoPhoto?.name === profileName ? demoPhoto : undefined;
-  const pictures = approvedPhoto && lookup?.status === 'published'
+  const pictures = example ? examplePhotos : approvedPhoto && lookup?.status === 'published'
     ? Array.from({ length: lookup.photoCount ?? 1 }, (_, index) => approvedPhoto + '&index=' + index + '&v=' + (lookup.photoRevision ?? 0))
-    : placeholder ? [placeholder.src] : [];
+    : [];
 
   function navigateProfile(url: URL) {
     history.pushState(null, '', url);
@@ -264,21 +275,30 @@ export function Search({ demoPhoto }: {
   async function copySearchLink() {
     let path = searchPath(name);
     if (debate) path = debatePath(debate.id);
-    else if (profile) path = searchViewPath(profileName, view, newest);
+    else if (profile) path = searchViewPath(profileName, view, newest, basePath);
     if (canFilter && filter !== 'All') path += '&source=' + filter;
     if (page > 1) path += '&page=' + page;
     const link = new URL(path, location.origin).href;
     const status = await copyText(link);
     setManualLink(status === 'Link copied.' ? '' : link);
     setShareStatus(status);
+    document.getElementById('share-status')?.showPopover();
   }
 
   const toggleAsk = () => setAskOpen((open) => !open);
 
   return <>
-    <header id="search-top" className="search-header">
+    <div id="search-top" />
+    <nav className="search-rail" aria-label="Quick links">
+      <a className="rail-brand" href="/" aria-label="Googule home">G<span>u</span></a>
+      <a href={example ? sampleEditor : '/create'} title="Create profile" aria-label="Create profile"><SquarePen size={19} /></a>
+      <a href="#search-top" title="Back to top" aria-label="Back to top"><ArrowUp size={20} /></a>
+    </nav>
+    <header className="search-header">
       <Brand />
       <SearchBox initial={startingDebate && debateCommand(name)?.topic === '' ? name + ' ' : name} key={name} inputId={searchInputId} />
+      {(profile || debate || web) && <button className="share-search" type="button" aria-label="Copy link"
+        title="Copy link" onClick={copySearchLink}><Share2 size={18} /></button>}
       <button type="button" className="guest-avatar" popoverTarget="guest-menu" aria-label="Guest menu, not signed in" title="Not signed in">
         <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
           <circle cx="16" cy="16" r="16" fill="var(--line)" />
@@ -286,31 +306,32 @@ export function Search({ demoPhoto }: {
           <path d="M4 26.58C5 22 10 20 16 20s11 2 12 6.58a16 16 0 0 1-24 0Z" />
         </svg>
       </button>
-      <div id="guest-menu" popover="auto" onToggle={() => { setShareStatus(''); setManualLink(''); }}>
+      <div id="guest-menu" popover="auto">
         <p>Not signed in</p>
         <a href="/create">Create profile</a>
         {(profile || debate || web) && <button type="button" onClick={copySearchLink}>
           {debate ? 'Copy debate link' : 'Copy search link'}
         </button>}
+      </div>
+      <div id="share-status" popover="auto">
         <span role="status">{shareStatus}</span>
         {manualLink && <input aria-label="Share link" readOnly value={manualLink} onFocus={event => event.target.select()} />}
       </div>
+    </header>
+    <div className="search-navigation">
       {canFilter && <nav className="search-tabs" aria-label="Filter results">
         {webFilters.map(source => <button className="search-tab source-filter" type="button" key={source}
           aria-current={filter === source ? 'page' : undefined} onClick={() => goToPage(1, source)}>{source}</button>)}
       </nav>}
-      {profile && <SearchNavigation name={profileName} view={view} newest={newest}
+      {profile && <SearchNavigation name={profileName} basePath={basePath} view={view} newest={newest}
         onNavigate={navigateProfile} onAsk={toggleAsk} askOpen={askOpen} />}
-    </header>
+    </div>
     <main className="search-main">
       {(profile || web || debate) && <h1 ref={heading} tabIndex={-1} className="sr-only">{viewLabels[resultsView]} results for {name}</h1>}
       {debate && <DebateOverview key={debate.id} page={page} debate={debate} onEnd={() => {
         forgetDebate(debate.id);
         setLookup({ status: 'debate-inactive' });
       }} />}
-      {profile && view === 'all' && page === 1 &&
-        <SearchOverview name={name} profile={profile} onAsk={askOpen ? undefined : () => setAskOpen(true)} />}
-      {askOpen && profile && <ProfileAsk profile={profile} name={name} onClose={toggleAsk} />}
       {(!loaded || (!startingDebate && !lookup && !error && (name || directLink))) && <SearchPlaceholder view={view} />}
       {loaded && !name && !directLink && !lookup && !error && !startingDebate && <SampleSearch />}
       {startingDebate && <p>Enter <code>set:yes</code> or <code>set:no</code> followed by the topic you want to debate.</p>}
@@ -329,20 +350,38 @@ export function Search({ demoPhoto }: {
       </div>}
       {lookup?.status === 'unavailable' && <h1 className="empty-title">This search is unavailable.</h1>}
       {(profile || web) && <>
+        {showProfile && (profile.panel || pictures.length > 0 || profile.results.some(result => result.featured)) && <section className="profile-intro" aria-label="Profile overview">
+          {example && <a className="use-example" href={sampleEditor}><SquarePen size={15} />Use template</a>}
+          <h2>{profile.panel?.title ?? profileName}</h2>
+          {profile.panel?.subtitle && <p>{profile.panel.subtitle}</p>}
+          {page === 1 && <ProfileHighlights profile={profile} pictures={pictures}
+            label={profile.panel?.title ?? profileName} />}
+        </section>}
         <div className="results-grid">
           <div className="results-column">
+            {profile && view === 'all' && page === 1 &&
+              <SearchOverview name={name} profile={profile} onAsk={askOpen ? undefined : () => setAskOpen(true)} />}
+            {askOpen && profile && <ProfileAsk profile={profile} name={name} onClose={toggleAsk} />}
             {profile && view === 'images' ? <ImageGrid images={pictures.map(url => ({ title: profile.panel?.title ?? name, url, thumb: url }))} /> : <>
-              {results.length > 0 ? <ResultCards results={showQuestions ? pageResults.slice(0, 2) : pageResults} start={start} query={name} /> :
+              {results.length > 0 ? <ResultCards pictures={pictures} results={showQuestions ? pageResults.slice(0, 1) : pageResults} start={start} query={name} /> :
                 <p className="result-stats">No results in {viewLabels[view]} for “{name}”.</p>}
               {showQuestions && <>
                 <PeopleAlsoAsk panel={profile.panel} results={profile.results} />
-                {pageResults.length > 2 && <ResultCards results={pageResults.slice(2)} start={2} query={name} />}
+                {stories.length > 0 && <section className="top-stories">
+                  <h2>Top stories</h2>
+                  <ResultCards compact pictures={pictures} results={stories} query={name} />
+                  <a href={searchViewPath(profileName, 'news', newest, basePath)}>All news</a>
+                </section>}
+                {remaining.length > 0 && <ResultCards pictures={pictures} results={remaining} start={1} query={name} />}
               </>}
-              {profile && view === 'all' && <RelatedSearches name={name} panel={profile.panel} />}
+              {showProfile && !profile.panel && <RelatedSearches name={name} />}
             </>}
           </div>
-          {profile && view === 'all' && <KnowledgePanel panel={profile.panel} photo={pictures[0]} extraPhotos={pictures.slice(1)}
-            photoLabel={approvedPhoto ? undefined : placeholder?.alt} inSearch />}
+          {showProfile && profile.panel && <aside className="profile-sidebar" aria-label="Profile information">
+            <KnowledgePanel panel={profile.panel} inSearch />
+            <ProfileLinks profile={profile} />
+            <RelatedSearches name={name} panel={profile.panel} />
+          </aside>}
         </div>
       </>}
       {total > 1 && <nav className="pagination pagination-pages" aria-label="Results pages">
@@ -352,7 +391,7 @@ export function Search({ demoPhoto }: {
             aria-label={'Page ' + number} onClick={() => goToPage(number)}>{number}</button>)}
         {page < total && <button onClick={() => goToPage(page + 1)}>Next</button>}
       </nav>}
-      {profile && <div id="report-name" className="report" tabIndex={-1}>
+      {profile && !example && <div id="report-name" className="report" tabIndex={-1}>
         {!reporting && <button className="text-button" onClick={() => { setMessage(''); setReporting(true); }}>Report this name</button>}
         {reporting && <>
           <p>Report results that contain abuse or inappropriate content.</p>

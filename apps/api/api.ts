@@ -3,7 +3,7 @@ import { adminAction, requireAdmin } from './admin';
 import { draftInput, generateDraft, parseDraft } from './profile-draft';
 import { randomUUID } from 'node:crypto';
 import { resultIcons } from './result-icons';
-import { resultDestination, requestLimit, normalizeName, phraseKey, MAX_PHOTOS, ID_PATTERN, MAX_UPLOAD_BYTES, firstName, profilePath, searchPath, type EditProfile, type Lookup } from '../../packages/shared/profile';
+import { resultDestination, requestLimit, normalizeName, phraseKey, MAX_PHOTOS, ID_PATTERN, MAX_UPLOAD_BYTES, firstName, profilePath, searchPath, type EditProfile, type Profile, type Lookup } from '../../packages/shared/profile';
 import { DEBATE_DURATION, STORIES_PER_PAGE, MAX_QUERY_LENGTH, debatePath, type Debate } from '../../packages/shared/debate';
 import { blockedName, blockedText } from '../../packages/shared/moderation';
 import { FOOTER } from '../../packages/shared/copy';
@@ -305,8 +305,16 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
     return { state: 'approved' as const, key: await photos.save(await sanitizePhoto(body)) };
   }
 
-  async function profilePhoto(name: string, body: Record<string, unknown>, previous?: Photo): Promise<Photo | undefined> {
+  async function profilePhoto(name: string, body: Record<string, unknown>, profile: Profile, previous?: Photo): Promise<Photo | undefined> {
     const before = photoKeys(previous);
+    let count = previous?.state === 'approved' ? before.length : 0;
+    if (Array.isArray(body.gallery)) count = body.gallery.length;
+    else if (body.uploadId !== undefined || body.photoBase64 !== undefined) count = Math.max(1, before.length);
+    else if (body.removePhoto) count = 0;
+    else if (body.publishPhoto) count = before.length;
+    if (profile.results.some(result => result.thumbnail !== undefined && result.thumbnail >= count)) {
+      throw new ApiError(400, 'Choose a thumbnail from the current gallery.');
+    }
     if (body.gallery !== undefined) {
       const items = body.gallery;
       if (!Array.isArray(items) || items.length > MAX_PHOTOS || body.photoBase64 !== undefined ||
@@ -475,7 +483,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         await gate(body, verifiedIp, 'create');
         const id = randomUUID();
         const token = createToken();
-        const [photo, icons] = await Promise.all([profilePhoto(name, body), resultIcons(profile, {}, iconRequest)]);
+        const [photo, icons] = await Promise.all([profilePhoto(name, body, profile), resultIcons(profile, {}, iconRequest)]);
         const entry: SavedProfile = { id, tokenHash: tokenHash(token), revision: 1, profile, icons, aliases, matchName: true,
           searchName: String(body.name).trim().replace(/\s+/gu, ' '), ...(photo ? { photo } : {}) };
         // An ambiguous transport failure may have committed the write. Keep the file in that case.
@@ -501,7 +509,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         if (normalized !== name && blockedName(phraseKey(normalized))) throw new ApiError(422, 'Choose another name.');
         const aliases = searchAliases(body.aliases ?? entry.aliases ?? [], normalized).filter(alias => alias !== name);
         const [photo, icons] = await Promise.all([
-          profilePhoto(name, body, entry.photo), resultIcons(profile, entry.icons, iconRequest),
+          profilePhoto(name, body, profile, entry.photo), resultIcons(profile, entry.icons, iconRequest),
         ]);
         const next: SavedProfile = { ...entry, profile, icons, aliases, revision: entry.revision + 1 };
         if (normalized !== name || entry.matchName) next.searchName = primary;

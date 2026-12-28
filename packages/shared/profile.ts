@@ -38,7 +38,22 @@ export function resultDestination(address: string) {
   }
 }
 
+const networks = new Map([
+  ['instagram.com', 'Instagram'], ['linkedin.com', 'LinkedIn'], ['github.com', 'GitHub'],
+  ['facebook.com', 'Facebook'], ['x.com', 'X'], ['twitter.com', 'X'], ['youtube.com', 'YouTube'],
+  ['tiktok.com', 'TikTok'], ['threads.net', 'Threads'], ['bsky.app', 'Bluesky'],
+]);
+
+export function socialProfile(address: string) {
+  const url = resultDestination(address);
+  if (!url || url.pathname === '/') return;
+  const network = networks.get(url.hostname.replace(/^(www|m)\./, ''));
+  if (network) return { network, href: url.href };
+}
+
 export interface Result {
+  thumbnail?: number;
+  featured?: boolean;
   title: string;
   displayUrl: string;
   snippet: string;
@@ -59,6 +74,10 @@ export interface Panel {
   description: string;
   source?: string;
   facts?: PanelFact[];
+  socialLinks?: string[];
+  relatedSearches?: string[];
+  questions?: { question: string; answer: string }[];
+  photoCredit?: string;
 }
 
 export interface Profile {

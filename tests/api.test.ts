@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import sharp from 'sharp';
 import { S3Client } from '@aws-sdk/client-s3';
@@ -354,9 +355,11 @@ test('the staging table persists profiles, debate reservations, expiry and early
 test('the Maple Quill demo can be published and found by name', async () => {
   const { create, request } = fixture();
   const profile = demoProfiles['Maple Quill'];
-  assert.equal((await create('Maple Quill', { profile })).status, 201);
+  const gallery = await Promise.all(['quill', 'fair', 'binding', 'library'].map(name =>
+    readFile(new URL('../apps/web/assets/maple-' + name + '.webp', import.meta.url), 'base64')));
+  assert.equal((await create('Maple Quill', { profile, gallery })).status, 201);
   const result = await request('/api/profile?q=MAPLE+QUILL');
-  assert.deepEqual(await result.json(), { status: 'published', hasPhoto: false, profile });
+  assert.deepEqual(await result.json(), { status: 'published', hasPhoto: true, photoCount: 4, photoRevision: 1, profile });
 });
 
 test('the versioned blocklist matches aliases and boundaries', () => {
@@ -1233,4 +1236,24 @@ test('admin passwords are independent of owner token format and requests are lim
   }
   assert.equal((await list()).status, 429);
   assert.equal((await request('/api/edit/11111111-1111-4111-8111-111111111111', 'GET', undefined, undefined, headers)).status, 429);
+});
+
+test('profile highlights and panel fields round-trip and reject unavailable photos or invalid links', async () => {
+  const { create, request } = fixture();
+  const panel = { title: 'Lake Studio', description: 'Artist workshop', socialLinks: ['github.com/lake-studio'],
+    photoCredit: 'Lake Studio', questions: [{ question: 'Where?', answer: 'By the lake.' }], relatedSearches: ['Lake Studio hours'] };
+  const profile = { panel, results: [{ ...example.results[0], thumbnail: 0, featured: true, category: 'news' }] };
+  const draft = (data: object) => request('/api/profile-draft', 'POST', { import: JSON.stringify({ name: panel.title, ...data }) });
+  assert.deepEqual(await (await draft(profile)).json(), { name: panel.title, ...profile });
+  assert.equal((await draft({ ...profile, panel: { ...panel, socialLinks: ['malformed'] } })).status, 400);
+  assert.equal((await draft({ ...profile, results: Array(3).fill(profile.results[0]) })).status, 400);
+  assert.equal((await create(panel.title, { profile, gallery: [] })).status, 400);
+  const image = await sharp({ create: { width: 20, height: 20, channels: 3, background: 'blue' } }).png().toBuffer();
+  const { id, editLink } = await (await create(panel.title, { profile, gallery: [image.toString('base64')] })).json();
+  const headers = { 'x-googule-edit-token': new URL(editLink).hash.slice(7) };
+  const stored = await (await request('/api/edit/' + id, 'GET', undefined, undefined, headers)).json();
+  assert.deepEqual(stored.profile, profile);
+  assert.equal((await request('/api/profile/' + id, 'PUT', { revision: 1, profile, gallery: [] }, undefined, headers)).status, 400);
+  const lookup = await (await request('/api/search?q=lake+studio')).json();
+  assert.deepEqual(lookup.profile, profile);
 });

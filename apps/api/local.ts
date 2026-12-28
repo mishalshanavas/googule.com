@@ -1,12 +1,13 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import next from 'next';
-import { demoProfiles } from '../../packages/shared/demo-profiles';
+import { demoProfiles, sampleName } from '../../packages/shared/demo-profiles';
 import { buildApi } from './api';
 import { createToken, tokenHash } from './auth';
-import { MemoryPhotos } from './photos';
+import { inlinePhoto, MemoryPhotos } from './photos';
 import { MemoryStore } from './store';
 import { ApiError, profileInput, writeName } from './validation';
 
@@ -15,12 +16,22 @@ const host = 'localhost';
 const web = next({ dev: true, dir: fileURLToPath(new URL('../web', import.meta.url)), hostname: host, port });
 const photos = new MemoryPhotos();
 const store = new MemoryStore();
+const [portraitKey, ...extraKeys] = await Promise.all(['quill', 'fair', 'binding', 'library'].map(async photo => {
+  const file = await readFile(new URL('../web/assets/maple-' + photo + '.webp', import.meta.url));
+  return photos.save(await inlinePhoto(file.toString('base64')));
+}));
 for (const [name, profile] of Object.entries(demoProfiles)) {
   await store.create(writeName(name), {
     id: randomUUID(),
     tokenHash: tokenHash(createToken()),
     revision: 1,
+    searchName: name,
+    matchName: true,
     profile: profileInput(profile),
+    ...(name === sampleName && {
+      aliases: ['maple qill'],
+      photo: { state: 'approved' as const, key: portraitKey, extraKeys },
+    }),
   });
 }
 const api = buildApi({

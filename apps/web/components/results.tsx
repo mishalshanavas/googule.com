@@ -1,4 +1,4 @@
-import { ChevronDown, EllipsisVertical, Globe, Search, X } from 'lucide-react';
+import { Star, ChevronDown, EllipsisVertical, Globe, Search, X } from 'lucide-react';
 import { useId, useState } from 'react';
 import { MAX_NAME_LENGTH, resultDestination, searchPath, type Panel, type PanelFact, type Profile, type Result } from '../../../packages/shared/profile';
 
@@ -82,19 +82,24 @@ function highlightTerms(text: string, terms: Set<string>) {
     terms.has(part.toLowerCase()) ? <strong key={index}>{part}</strong> : part);
 }
 
-export function ResultCards({ results, start = 0, query = '', onEdit }: { results: Result[]; start?: number; query?: string; onEdit?: (index: number) => void }) {
+export function ResultCards({ results, start = 0, query = '', pictures = [], compact = false, onEdit }: { results: Result[]; compact?: boolean; pictures?: string[]; start?: number; query?: string; onEdit?: (index: number) => void }) {
   const terms = new Set(query.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu));
   return <ol className="result-list" start={start + 1}>
     {results.map((result, index) => {
       const url = result.url ?? resultDestination(result.displayUrl)?.href;
+      const thumbnail = result.thumbnail === undefined ? undefined : pictures[result.thumbnail];
+      const date = result.date && Number.isFinite(Date.parse(result.date))
+        ? <time dateTime={result.date}>{resultDate.format(new Date(result.date))}</time> : null;
       return <li className="result-card" key={start + index}>
         {onEdit && <button type="button" className="preview-edit" onClick={() => onEdit(index)} aria-label={'Edit preview result ' + (index + 1)}>Edit</button>}
+        {result.featured && <small className="feature-label"><Star size={12}/> Featured</small>}
+        {thumbnail && <img className="result-thumbnail" src={thumbnail} alt="" loading="lazy" />}
         {result.displayUrl && <ResultSource displayUrl={result.displayUrl} favicon={result.favicon} url={url} />}
         <h3 className="result-title">{url
           ? <a href={url} target="_blank" rel="noopener noreferrer">{result.title}</a>
           : <span>{result.title}</span>}</h3>
-        {(result.date || result.snippet.trim() !== result.title.trim()) && <p className="result-snippet">
-          {result.date && Number.isFinite(Date.parse(result.date)) && <><time dateTime={result.date}>{resultDate.format(new Date(result.date))}</time> — </>}
+        {compact ? date : (date || result.snippet.trim() !== result.title.trim()) && <p className="result-snippet">
+          {date && <>{date} — </>}
           {highlightTerms(result.snippet, terms)}
         </p>}
       </li>;
@@ -132,8 +137,9 @@ export function KnowledgePanel({ panel, photo, extraPhotos = [], photoLabel, inS
   return <aside className={inSearch ? 'knowledge knowledge-search' : 'knowledge'} aria-label="Knowledge panel">
     {(!inSearch || !panel) && picture}
     {panel && <div className="knowledge-copy">
-      <h2>{panel.title}</h2>
-      {panel.subtitle && <p className="subtle">{panel.subtitle}</p>}
+      {!inSearch && photo && panel.photoCredit && <small>{panel.photoCredit}</small>}
+      <h2>{inSearch ? 'About' : panel.title}</h2>
+      {!inSearch && panel.subtitle && <p className="subtle">{panel.subtitle}</p>}
       {inSearch && picture}
       <p>{panel.description}</p>
       {panel.source && <p className="knowledge-source">{panel.source}</p>}
@@ -162,6 +168,7 @@ function factQuestion(title: string, fact: PanelFact) {
 }
 
 export function PeopleAlsoAsk({ panel, results }: { panel?: Panel; results: Result[] }) {
+  if (panel?.questions?.length) return <QuestionList questions={panel.questions} />;
   const lead = results[0];
   const questions: { question: string; answer: string; source?: string; url?: string }[] = [];
   if (panel) {
@@ -179,10 +186,11 @@ export function PeopleAlsoAsk({ panel, results }: { panel?: Panel; results: Resu
 }
 
 export function QuestionList({ questions }: { questions: { question: string; answer: string; source?: string; url?: string }[] }) {
+  const headingId = useId();
   if (!questions.length) return null;
 
-  return <section className="paa" aria-labelledby="people-also-ask">
-    <h2 id="people-also-ask">People also ask</h2>
+  return <section className="paa" aria-labelledby={headingId}>
+    <h2 id={headingId}>People also ask</h2>
     {questions.map(({ question, answer, source, url }, index) => <details key={index}>
       <summary>{question}<ChevronDown size={18} aria-hidden="true" /></summary>
       <div className="paa-answer">
@@ -198,16 +206,18 @@ export function QuestionList({ questions }: { questions: { question: string; ans
 export function RelatedSearches({ name, panel }: { name: string; panel?: Panel }) {
   const subject = panel?.title ?? name;
   const terms = panel?.facts?.map(({ label }) => label.toLowerCase()) ?? [];
-  const related = [...new Set([...terms, 'background', 'interviews', 'photos', 'recent news']
+  const custom = panel?.relatedSearches;
+  const related = custom?.length ? [...new Set(custom)] : [...new Set([...terms, 'background', 'interviews', 'photos', 'recent news']
     .map((term) => subject + ' ' + term)
     .filter((query) => query.length <= MAX_NAME_LENGTH))].slice(0, 6);
+  const headingId = useId();
   if (!related.length) return null;
 
-  return <section className="related" aria-labelledby="related-searches">
-    <h2 id="related-searches">People also search for</h2>
+  return <section className="related" aria-labelledby={headingId}>
+    <h2 id={headingId}>People also search for</h2>
     <div className="related-list">
       {related.map((query) => <a key={query} href={searchPath(query)}>
-        <span>{subject} <strong>{query.slice(subject.length + 1)}</strong></span>
+        <span>{custom?.length ? query : <>{subject} <strong>{query.slice(subject.length + 1)}</strong></>}</span>
         <Search size={18} aria-hidden="true" />
       </a>)}
     </div>
