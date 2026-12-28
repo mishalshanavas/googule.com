@@ -9,6 +9,7 @@ export interface Photo {
 }
 
 export interface SavedProfile {
+  icons?: Record<string, string>;
   id: string;
   tokenHash: string;
   revision: number;

@@ -625,7 +625,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
                       value={result.title} onChange={event => setResult(index, 'title', event.target.value)} />
                   </div>
                   <div className="editor-field">
-                    <label htmlFor={'url-' + index}>Display URL</label>
+                    <label htmlFor={'url-' + index}>Page URL</label>
                     <input id={'url-' + index} required maxLength={180} placeholder="Paste the page URL" autoCapitalize="none" spellCheck={false}
                       value={result.displayUrl} onChange={event => setResult(index, 'displayUrl', event.target.value)} />
                   </div>

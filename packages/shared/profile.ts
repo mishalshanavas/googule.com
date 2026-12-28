@@ -23,6 +23,21 @@ export function isResultCategory(value: unknown): value is ResultCategory {
   return typeof value === 'string' && Object.hasOwn(RESULT_CATEGORIES, value);
 }
 
+// Derive the destination from the visible address, including for older profiles.
+export function resultDestination(address: string) {
+  const text = address.trim();
+  if (!DISPLAY_URL_PATTERN.test(text) || /[\\\p{Cc}\p{Cf}]/u.test(text)) return;
+  try {
+    const url = new URL(/^https?:\/\//i.test(text) ? text : 'https://' + text);
+    const host = url.hostname.replace(/\.$/, '');
+    if (url.username || url.password || !/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/i.test(host) ||
+        /\.(example|invalid|test|local|localhost|internal|onion)$/i.test(host)) return;
+    return url;
+  } catch {
+    return;
+  }
+}
+
 export interface Result {
   title: string;
   displayUrl: string;

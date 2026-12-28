@@ -169,3 +169,15 @@ test('the homepage links to every creation method and keeps the accent on the u'
   assert.equal(creationMode(null), 'ai');
   assert.equal(creationMode('unknown'), 'ai');
 });
+
+test('existing profile addresses open from both title and source without remote icon requests', () => {
+  const result = { title: 'My project', displayUrl: 'arxhr007.github.io/projects?q=work#first', snippet: 'Details' };
+  const html = renderToStaticMarkup(createElement(ResultCards, { results: [result] }));
+  const link = 'href="https://arxhr007.github.io/projects?q=work#first" target="_blank" rel="noopener noreferrer"';
+  assert.ok(html.includes('class="source-link" ' + link));
+  assert.ok(html.includes('class="result-title"><a ' + link + '>My project</a>'));
+  assert.doesNotMatch(html, /src="https?:/);
+  for (const displayUrl of ['playground.example/joke', 'javascript:alert(1)', 'https://user@host.org', 'private.local']) {
+    assert.doesNotMatch(renderToStaticMarkup(createElement(ResultCards, { results: [{ ...result, displayUrl }] })), /href=/);
+  }
+});

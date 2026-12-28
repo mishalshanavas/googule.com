@@ -1,6 +1,7 @@
 import { draftInput, generateDraft, parseDraft } from './profile-draft';
 import { randomUUID } from 'node:crypto';
-import { requestLimit, normalizeName, phraseKey, MAX_PHOTOS, ID_PATTERN, MAX_UPLOAD_BYTES, firstName, profilePath, searchPath, type EditProfile, type Lookup } from '../../packages/shared/profile';
+import { resultIcons } from './result-icons';
+import { resultDestination, requestLimit, normalizeName, phraseKey, MAX_PHOTOS, ID_PATTERN, MAX_UPLOAD_BYTES, firstName, profilePath, searchPath, type EditProfile, type Lookup } from '../../packages/shared/profile';
 import { DEBATE_DURATION, STORIES_PER_PAGE, MAX_QUERY_LENGTH, debatePath, type Debate } from '../../packages/shared/debate';
 import { blockedName, blockedText } from '../../packages/shared/moderation';
 import { FOOTER } from '../../packages/shared/copy';
@@ -68,7 +69,14 @@ function publicView(name: string, row?: NameRecord): Lookup {
   if (blockedName(name) || row?.hidden) return { status: 'unavailable' };
   if (!row?.entry) return { status: 'missing' };
   const hasPhoto = row.entry.photo?.state === 'approved';
-  return { status: 'published', profile: row.entry.profile, hasPhoto,
+  const { profile, icons } = row.entry;
+  const results = profile.results.map(result => {
+    const destination = resultDestination(result.displayUrl);
+    if (!destination) return result;
+    const favicon = icons?.[destination.hostname];
+    return { ...result, url: destination.href, ...(favicon && { favicon }) };
+  });
+  return { status: 'published', profile: { ...profile, results }, hasPhoto,
     ...(hasPhoto && { photoCount: photoKeys(row.entry.photo).length, photoRevision: row.entry.revision }) };
 }
 
@@ -109,10 +117,11 @@ interface Config {
   debateAI?: DebateAI;
   draftAI?: typeof generateDraft;
   webSearch?: typeof searchWeb;
+  iconRequest?: typeof fetch;
   now?: () => number;
 }
 
-export function buildApi({ store, photos, origin, ipSecret, verify, localUploads, draftAI = generateDraft, debateAI = openAIDebates(), webSearch = searchWeb, now = Date.now }: Config) {
+export function buildApi({ store, photos, origin, ipSecret, verify, localUploads, draftAI = generateDraft, debateAI = openAIDebates(), webSearch = searchWeb, iconRequest, now = Date.now }: Config) {
   async function authenticate(id: string, req: Request) {
     const name = await store.nameForId(id);
     const row = name ? await store.lookup(name) : undefined;
@@ -445,8 +454,8 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         await gate(body, verifiedIp, 'create');
         const id = randomUUID();
         const token = createToken();
-        const photo = await profilePhoto(name, body);
-        const entry: SavedProfile = { id, tokenHash: tokenHash(token), revision: 1, profile, aliases, matchName: true,
+        const [photo, icons] = await Promise.all([profilePhoto(name, body), resultIcons(profile, {}, iconRequest)]);
+        const entry: SavedProfile = { id, tokenHash: tokenHash(token), revision: 1, profile, icons, aliases, matchName: true,
           searchName: String(body.name).trim().replace(/\s+/gu, ' '), ...(photo ? { photo } : {}) };
         // An ambiguous transport failure may have committed the write. Keep the file in that case.
         if (!await store.create(name, entry)) {
@@ -467,8 +476,10 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         const normalized = body.name === undefined ? normalizeName(primary) : writeName(body.name);
         if (normalized !== name && blockedName(phraseKey(normalized))) throw new ApiError(422, 'Choose another name.');
         const aliases = searchAliases(body.aliases ?? entry.aliases ?? [], normalized).filter(alias => alias !== name);
-        const photo = await profilePhoto(name, body, entry.photo);
-        const next: SavedProfile = { ...entry, profile, aliases, revision: entry.revision + 1 };
+        const [photo, icons] = await Promise.all([
+          profilePhoto(name, body, entry.photo), resultIcons(profile, entry.icons, iconRequest),
+        ]);
+        const next: SavedProfile = { ...entry, profile, icons, aliases, revision: entry.revision + 1 };
         if (normalized !== name || entry.matchName) next.searchName = primary;
         else delete next.searchName;
         if (photo) next.photo = photo;

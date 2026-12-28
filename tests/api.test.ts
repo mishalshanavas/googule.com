@@ -1104,3 +1104,51 @@ test('renaming a profile keeps its original link, edit credentials and reports w
   assert.equal((await (await find('River Studio')).json()).status, 'unavailable');
   assert.equal((await (await find('Copper Shore')).json()).status, 'unavailable');
 });
+
+test('publication caches one icon per site and derives links only from the visible page address', async () => {
+  const calls: string[] = [];
+  const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'blue' } }).png().toBuffer();
+  const { create, request, store } = fixture({ iconRequest: async input => {
+    calls.push(String(input));
+    return new Response(new Uint8Array(png), { headers: { 'content-type': 'image/png' } });
+  } });
+  const page = { title: 'My work', snippet: 'Projects', displayUrl: 'arxhr007.github.io/projects?item=2#demo',
+    url: 'https://unrelated.org', favicon: 'https://unrelated.org/track' };
+  const profile = { results: [page, { ...page, displayUrl: 'https://arxhr007.github.io/about' }, example.results[0]] };
+  const created = await (await create('River Lake', { profile })).json();
+  const read = async () => (await (await request('/api/search?q=river+lake')).json()).profile.results;
+  const results = await read();
+  assert.equal(results[0].url, 'https://arxhr007.github.io/projects?item=2#demo');
+  assert.match(results[0].favicon, /^data:image\/webp;base64,/);
+  assert.equal(results[1].favicon, results[0].favicon);
+  assert.equal(results[2].url, undefined);
+  assert.equal(results[2].favicon, undefined);
+  assert.equal(calls.length, 1);
+  assert.equal(new URL(calls[0]).searchParams.get('url'), 'https://arxhr007.github.io');
+  assert.doesNotMatch(calls[0], /projects|about|item|demo/);
+  const token = new URLSearchParams(new URL(created.editLink).hash.slice(1)).get('token')!;
+  const auth = { 'x-googule-edit-token': token };
+  const edit = async (revision: number, displayUrl: string) =>
+    request('/api/profile/' + created.id, 'PUT', { revision, profile: { results: [{ ...page, displayUrl }] } }, undefined, auth);
+  assert.equal((await edit(1, 'arxhr007.github.io/new')).status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal((await edit(2, 'rust-lang.org/learn')).status, 200);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(Object.keys((await store.lookup('river lake'))!.entry!.icons!), ['rust-lang.org']);
+  assert.equal((await read())[0].url, 'https://rust-lang.org/learn');
+  const editor = await (await request('/api/edit/' + created.id, 'GET', undefined, undefined, auth)).json();
+  assert.equal(editor.profile.results[0].favicon, undefined);
+});
+
+test('missing or malformed icons never block publication or redirect result links', async () => {
+  const { create, request } = fixture({ iconRequest: async input => {
+    if (String(input).includes('offline')) throw new Error('offline');
+    return new Response('invalid', { headers: { 'content-type': 'image/png' } });
+  } });
+  const results = ['offline.org/test', 'broken.org', '127.0.0.1/admin', 'playground.example/joke']
+    .map(displayUrl => ({ displayUrl, title: 'Sample', snippet: 'Sample details' }));
+  assert.equal((await create('Lake River', { profile: { results } })).status, 201);
+  const saved = (await (await request('/api/search?q=lake+river')).json()).profile.results;
+  assert.deepEqual(saved.map((r: {url?: string}) => r.url), ['https://offline.org/test', 'https://broken.org/', undefined, undefined]);
+  assert.ok(saved.every((r: {favicon?: string}) => !r.favicon));
+});

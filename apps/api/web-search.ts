@@ -41,7 +41,7 @@ async function articles(host: string, query: string, limit: number, request: typ
       .replace(/&#039;/g, "'").replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ');
     const snippet = typeof page.description === 'string' && page.description && page.description !== 'Topics referred to by the same term'
       ? page.description : excerpt || '';
-    return { title: page.title, url, displayUrl: host + '/wiki/' + page.key, snippet: blockedText(snippet) ? '' : snippet };
+    return { title: page.title, url, favicon: 'https://' + host + '/favicon.ico', displayUrl: host + '/wiki/' + page.key, snippet: blockedText(snippet) ? '' : snippet };
   });
 }
 
@@ -83,7 +83,7 @@ function webLinks(items: { title: string; url: string; content?: string; favicon
     return [{
       title: item.title.trim().slice(0, 180),
       snippet: (typeof item.content === 'string' ? item.content : '').replace(/\s+/g, ' ').trim().slice(0, 360),
-      favicon,
+      favicon: favicon ?? (destination.protocol === 'https:' ? new URL('/favicon.ico', destination).href : undefined),
       url: destination.href,
       displayUrl: destination.host + destination.pathname,
     }];
