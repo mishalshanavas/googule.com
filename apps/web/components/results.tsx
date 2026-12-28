@@ -102,11 +102,23 @@ export function ImageGrid({ images }: { images: { title: string; url: string; th
   </div>;
 }
 
-export function KnowledgePanel({ panel, photo, photoLabel, inSearch = false }: {
-  panel?: Profile['panel']; photo?: string; photoLabel?: string; inSearch?: boolean;
+function PhotoGallery({ pictures, label }: { pictures: string[]; label: string }) {
+  const [current, setCurrent] = useState(0);
+  const index = current < pictures.length ? current : 0;
+  return <div className="search-gallery">
+    <img src={pictures[index]} alt={label + ', photo ' + (index + 1) + ' of ' + pictures.length}/>
+    <div>{pictures.map((src, i) => <button key={i} type="button" aria-label={'Show photo ' + (i + 1)}
+      aria-pressed={index === i} onClick={() => setCurrent(i)}><img src={src} alt=""/></button>)}</div>
+  </div>;
+}
+
+export function KnowledgePanel({ panel, photo, extraPhotos = [], photoLabel, inSearch = false }: {
+  panel?: Profile['panel']; photo?: string; extraPhotos?: string[]; photoLabel?: string; inSearch?: boolean;
 }) {
   if (!panel && !photo) return null;
-  const picture = photo && <img src={photo} alt={photoLabel ?? 'Profile photo'} />;
+  const picture = photo && (extraPhotos.length
+    ? <PhotoGallery key={photo} pictures={[photo, ...extraPhotos]} label={photoLabel ?? panel?.title ?? 'Profile photo'} />
+    : <img src={photo} alt={photoLabel ?? 'Profile photo'} />);
   return <aside className={inSearch ? 'knowledge knowledge-search' : 'knowledge'} aria-label="Knowledge panel">
     {(!inSearch || !panel) && picture}
     {panel && <div className="knowledge-copy">

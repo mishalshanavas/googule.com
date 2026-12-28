@@ -3,6 +3,7 @@ import { phraseKey, type Profile } from '../../packages/shared/profile';
 import type { Argument, Side } from '../../packages/shared/debate';
 
 export interface Photo {
+  extraKeys?: string[];
   key: string;
   state: 'pending' | 'approved';
 }

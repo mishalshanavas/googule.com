@@ -1,3 +1,4 @@
+export const MAX_PHOTOS = 4;
 export const MAX_RESULTS = 30;
 export const PAGE_SIZE = 10;
 export const MAX_PROFILE_BYTES = 12 * 1024;
@@ -51,7 +52,7 @@ export interface Profile {
 }
 
 export type Lookup =
-  | { status: 'published'; profile: Profile; hasPhoto: boolean; canonicalName?: string }
+  | { status: 'published'; profile: Profile; hasPhoto: boolean; photoCount?: number; photoRevision?: number; canonicalName?: string }
   | { status: 'missing' | 'unavailable' };
 
 export interface EditProfile {
@@ -61,6 +62,7 @@ export interface EditProfile {
   matchName?: true;
   revision: number;
   profile: Profile;
+  photoCount?: number;
   photo?: 'pending' | 'approved';
 }
 

@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import { ChevronDown, Copy, LoaderCircle } from 'lucide-react';
-import { agentPrompt, playfulResults, type DraftPreview } from '../../../packages/shared/profile-draft';
+import { PlayfulPicker } from './playful-picker';
+import { agentPrompt, type DraftPreview } from '../../../packages/shared/profile-draft';
 import { write } from './api';
 import { AgentPublisher } from './agent-publisher';
 import { Challenge } from './challenge';
@@ -50,16 +51,8 @@ export function ProfileAssistant({ mode, name, aliases, onApply, onBusy, taken }
         placeholder={agent ? 'Paste a portfolio link or describe your work and interests.' : 'Paste your portfolio URL or describe your work…'}
         onChange={event => { setSource(event.target.value); setError(''); }} />
       {agent ? <>
-        <details className="playful-results">
-          <summary>Playful results {fun.length > 0 && '(' + fun.length + ')'} <ChevronDown size={15}/></summary>
-          <div className="playful-options">
-            {playfulResults(name).map(({ id, label }) => <label className="option" key={id}>
-              <input type="checkbox" checked={fun.includes(id)} disabled={busy}
-                onChange={event => setFun(event.target.checked ? [...fun, id] : fun.filter(value => value !== id))}/>
-              {label}
-            </label>)}
-          </div>
-        </details>
+        <PlayfulPicker name={name} disabled={busy} selected={({ id }) => fun.includes(id)}
+          toggle={({ id }) => setFun(fun.includes(id) ? fun.filter(value => value !== id) : [...fun, id])} />
         <AgentPublisher name={name} aliases={aliases} source={source} fun={fun} disabled={busy || taken} onBusy={onBusy}/>
         <details className="optional-fields">
           <summary>Import JSON <ChevronDown size={16}/></summary>

@@ -13,7 +13,7 @@ const methods = [
 const sections = [
   { id: 'identity', label: 'Name and keywords' },
   { id: 'results', label: 'Search results' },
-  { id: 'photo', label: 'Profile photo' },
+  { id: 'photo', label: 'Photos' },
   { id: 'panel', label: 'Knowledge panel' },
 ] as const;
 

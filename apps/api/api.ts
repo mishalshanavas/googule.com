@@ -1,13 +1,13 @@
 import { playfulResults } from '../../packages/shared/profile-draft';
 import { draftInput, generateDraft, parseDraft } from './profile-draft';
 import { randomUUID } from 'node:crypto';
-import { requestLimit, ID_PATTERN, MAX_UPLOAD_BYTES, firstName, profilePath, searchPath, type EditProfile, type Lookup } from '../../packages/shared/profile';
+import { requestLimit, MAX_PHOTOS, ID_PATTERN, MAX_UPLOAD_BYTES, firstName, profilePath, searchPath, type EditProfile, type Lookup } from '../../packages/shared/profile';
 import { DEBATE_DURATION, STORIES_PER_PAGE, MAX_QUERY_LENGTH, debatePath, type Debate } from '../../packages/shared/debate';
 import { blockedName, blockedText } from '../../packages/shared/moderation';
 import { FOOTER } from '../../packages/shared/copy';
 import { agentGrant, verifyAgentGrant, EDIT_HEADER, createToken, tokenHash, verifyToken, viewerKey, type Action, type VerifyChallenge } from './auth';
 import { inlinePhoto, sanitizePhoto, type Photos, type MemoryPhotos } from './photos';
-import { resolveSearch, type DebateEntry, type DebateRecord, type NameRecord, type SavedProfile, type Store } from './store';
+import { resolveSearch, type DebateEntry, type DebateRecord, type NameRecord, type Photo, type SavedProfile, type Store } from './store';
 import { ApiError, nameInput, profileInput, record, searchAliases, uploadId, writeName } from './validation';
 import { debateMatcher } from './debate-matcher';
 import { discoverProfile } from './profile-match';
@@ -61,10 +61,16 @@ async function getJson(req: Request) {
   return record(parsed, 'Request');
 }
 
+function photoKeys(photo?: Photo) {
+  return photo ? [photo.key, ...(photo.extraKeys ?? [])] : [];
+}
+
 function publicView(name: string, row?: NameRecord): Lookup {
   if (blockedName(name) || row?.hidden) return { status: 'unavailable' };
   if (!row?.entry) return { status: 'missing' };
-  return { status: 'published', profile: row.entry.profile, hasPhoto: row.entry.photo?.state === 'approved' };
+  const hasPhoto = row.entry.photo?.state === 'approved';
+  return { status: 'published', profile: row.entry.profile, hasPhoto,
+    ...(hasPhoto && { photoCount: photoKeys(row.entry.photo).length, photoRevision: row.entry.revision }) };
 }
 
 function escapeHtml(value: string) {
@@ -275,11 +281,42 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
     return { state: 'approved' as const, key: await photos.save(await sanitizePhoto(body)) };
   }
 
-  async function profilePhoto(name: string, body: Record<string, unknown>) {
-    if (body.photoBase64 === undefined) return body.uploadId === undefined ? undefined : attach(name, body.uploadId);
-    if (body.uploadId !== undefined) throw new ApiError(400, 'Choose one photo.');
-    const key = await photos.save(await inlinePhoto(body.photoBase64));
-    return { key, state: 'approved' as const };
+  async function profilePhoto(name: string, body: Record<string, unknown>, previous?: Photo): Promise<Photo | undefined> {
+    const before = photoKeys(previous);
+    if (body.gallery !== undefined) {
+      const items = body.gallery;
+      if (!Array.isArray(items) || items.length > MAX_PHOTOS || body.photoBase64 !== undefined ||
+        body.uploadId !== undefined || body.removePhoto || body.publishPhoto) {
+        throw new ApiError(400, 'Choose up to ' + MAX_PHOTOS + ' photos.');
+      }
+      // Existing photos can only be referenced by position in this revision, never by storage key.
+      const keys: string[] = [];
+      try {
+        for (const item of items) {
+          if (typeof item === 'string') keys.push(await photos.save(await inlinePhoto(item)));
+          else if (Number.isInteger(item) && previous?.state === 'approved' && before[item] && !keys.includes(before[item])) {
+            keys.push(before[item]);
+          } else throw new ApiError(400, 'Invalid or repeated photo selection.');
+        }
+      } catch (error) {
+        await cleanupRemoved(keys, before);
+        throw error;
+      }
+      return keys.length ? { state: 'approved', key: keys[0], extraKeys: keys.slice(1) } : undefined;
+    }
+    if (body.photoBase64 !== undefined || body.uploadId !== undefined) {
+      if (body.photoBase64 !== undefined && body.uploadId !== undefined) throw new ApiError(400, 'Choose one photo.');
+      const primary = body.uploadId !== undefined ? await attach(name, body.uploadId)
+        : { state: 'approved' as const, key: await photos.save(await inlinePhoto(body.photoBase64)) };
+      return previous?.extraKeys?.length ? { ...primary, extraKeys: previous.extraKeys } : primary;
+    }
+    if (body.removePhoto === true) return undefined;
+    if (body.publishPhoto === true && previous?.state === 'pending') return { ...previous, state: 'approved' };
+    return previous;
+  }
+
+  async function cleanupRemoved(oldKeys: string[], retained: string[]) {
+    await Promise.all(oldKeys.filter(key => !retained.includes(key)).map(cleanup));
   }
 
   async function cleanup(key: string | undefined) {
@@ -374,7 +411,9 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
           'cache-control': lookup.status === 'missing' ? NO_CACHE : PUBLIC_CACHE,
         });
         if (lookup.status !== 'published' || !lookup.hasPhoto || !row?.entry?.photo) throw new ApiError(404, 'There is no published photo for this name.');
-        const photo = await photos.fetch(row.entry.photo.key);
+        const index = url.searchParams.get('index') ?? '0';
+        const key = /^\d+$/.test(index) && photoKeys(row.entry.photo)[Number(index)];
+        const photo = key && await photos.fetch(key);
         if (!photo) throw new ApiError(404, 'There is no published photo for this name.');
         return new Response(new Uint8Array(photo), {
           headers: { ...headers, ...NOINDEX, 'content-type': 'image/webp', 'cache-control': PUBLIC_CACHE },
@@ -385,7 +424,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         const { name, entry } = await authenticate(edit[2], req);
         const response: EditProfile = {
           id: entry.id, name, revision: entry.revision, profile: entry.profile,
-          aliases: entry.aliases, matchName: entry.matchName, photo: entry.photo?.state,
+          aliases: entry.aliases, matchName: entry.matchName, photo: entry.photo?.state, photoCount: photoKeys(entry.photo).length,
         };
         return json(response);
       }
@@ -436,7 +475,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         const entry: SavedProfile = { id, tokenHash: tokenHash(token), revision: 1, profile, aliases, matchName: true, ...(photo ? { photo } : {}) };
         // An ambiguous transport failure may have committed the write. Keep the file in that case.
         if (!await store.create(name, entry)) {
-          await cleanup(photo?.key);
+          await cleanupRemoved(photoKeys(photo), []);
           throw new ApiError(409, aliases.length ? 'This name or a keyword is already taken. Try a more specific phrase.'
             : 'This name or topic is already taken. Try a more specific name.');
         }
@@ -450,21 +489,16 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         if (body.revision !== entry.revision) throw new ApiError(409, 'The profile changed. Reload the editor before trying again.');
         const profile = profileInput(body.profile);
         const aliases = searchAliases(body.aliases ?? entry.aliases ?? [], name);
-        const photo = await profilePhoto(name, body);
+        const photo = await profilePhoto(name, body, entry.photo);
         const next: SavedProfile = { ...entry, profile, aliases, revision: entry.revision + 1 };
         if (photo) next.photo = photo;
-        else if (body.removePhoto === true) delete next.photo;
-        // Previously pending uploads were promised privacy until review. Require
-        // the owner to opt in instead of exposing them on unrelated edits.
-        else if (body.publishPhoto === true && entry.photo?.state === 'pending') {
-          next.photo = { ...entry.photo, state: 'approved' };
-        }
+        else delete next.photo;
         if (!await store.update(name, entry, next)) {
-          await cleanup(photo?.key);
+          await cleanupRemoved(photoKeys(photo), photoKeys(entry.photo));
           throw new ApiError(409, 'This profile changed or a keyword is taken. Check your keywords or reload the editor.');
         }
-        if (entry.photo?.key !== next.photo?.key) await cleanup(entry.photo?.key);
-        return json({ revision: next.revision, photo: next.photo?.state });
+        await cleanupRemoved(photoKeys(entry.photo), photoKeys(photo));
+        return json({ revision: next.revision, photo: next.photo?.state, photoCount: photoKeys(photo).length });
       }
 
       if (req.method === 'POST' && path === '/api/report') {

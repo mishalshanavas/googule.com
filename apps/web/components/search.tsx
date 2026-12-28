@@ -233,7 +233,9 @@ export function Search({ demoPhoto }: {
   const query = searchPath(profileName).slice('/search'.length);
   const approvedPhoto = lookup?.status === 'published' && lookup.hasPhoto ? '/api/photo' + query : undefined;
   const placeholder = profile && demoPhoto?.name === profileName ? demoPhoto : undefined;
-  const photo = approvedPhoto ?? placeholder?.src;
+  const pictures = approvedPhoto && lookup?.status === 'published'
+    ? Array.from({ length: lookup.photoCount ?? 1 }, (_, index) => approvedPhoto + '&index=' + index + '&v=' + (lookup.photoRevision ?? 0))
+    : placeholder ? [placeholder.src] : [];
 
   function navigateProfile(url: URL) {
     history.pushState(null, '', url);
@@ -321,7 +323,7 @@ export function Search({ demoPhoto }: {
       {(profile || web) && <>
         <div className="results-grid">
           <div className="results-column">
-            {profile && view === 'images' ? <ImageGrid images={photo ? [{ title: profile.panel?.title ?? name, url: photo, thumb: photo }] : []} /> : <>
+            {profile && view === 'images' ? <ImageGrid images={pictures.map(url => ({ title: profile.panel?.title ?? name, url, thumb: url }))} /> : <>
               {results.length > 0 ? <ResultCards results={showQuestions ? pageResults.slice(0, 2) : pageResults} start={start} query={name} /> :
                 <p className="result-stats">No results in {viewLabels[view]} for “{name}”.</p>}
               {showQuestions && <>
@@ -331,7 +333,7 @@ export function Search({ demoPhoto }: {
               {profile && view === 'all' && <RelatedSearches name={name} panel={profile.panel} />}
             </>}
           </div>
-          {profile && view === 'all' && <KnowledgePanel panel={profile.panel} photo={photo}
+          {profile && view === 'all' && <KnowledgePanel panel={profile.panel} photo={pictures[0]} extraPhotos={pictures.slice(1)}
             photoLabel={approvedPhoto ? undefined : placeholder?.alt} inSearch />}
         </div>
       </>}

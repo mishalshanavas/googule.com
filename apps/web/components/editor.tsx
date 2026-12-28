@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { DISPLAY_URL_PATTERN, firstName, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_RESULTS, RESULT_CATEGORIES, normalizeName, profilePath, searchPath, uniqueKeywords, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
+import { DISPLAY_URL_PATTERN, firstName, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PHOTOS, MAX_RESULTS, RESULT_CATEGORIES, normalizeName, profilePath, searchPath, uniqueKeywords, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
 import { copyText, responseData, write } from './api';
 import { Challenge } from './challenge';
 import { KnowledgePanel, ResultCards, resultSite } from './results';
 import { ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Download, Check, ChevronDown, Copy, Eye, ImageIcon, PenLine, Plus, Search, Trash2, X } from 'lucide-react';
 import { ProfileAssistant } from './profile-assistant';
-import { playfulResults, type DraftPreview, type DraftPhoto } from '../../../packages/shared/profile-draft';
+import { PlayfulPicker } from './playful-picker';
+import { type DraftPreview, type DraftPhoto } from '../../../packages/shared/profile-draft';
 import { ProfileDashboard } from './profile-dashboard';
 
 const emptyResult: Result = { title: '', displayUrl: '', snippet: '' };
@@ -49,7 +50,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   const [mode, setMode] = useState<'agent' | 'ai' | 'manual'>(editing ? 'manual' : 'ai');
   const [review, setReview] = useState(false);
   const [suggestions, setSuggestions] = useState<DraftPhoto[]>([]);
-  const [selected, setSelected] = useState<DraftPhoto>();
+  const [gallery, setGallery] = useState<(number | string)[]>([]);
   const [generated, setGenerated] = useState(false);
   const [active, setActive] = useState(editing ? -1 : 0);
   const [filter, setFilter] = useState('');
@@ -67,9 +68,6 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   const [edit, setEdit] = useState<EditProfile>();
   const [challenge, setChallenge] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const [pendingFile, setPendingFile] = useState<Blob>();
-  const [savedPreview, setSavedPreview] = useState<Blob>();
-  const [preview, setPreview] = useState('');
   const [publishPhoto, setPublishPhoto] = useState(false);
   const [removal, setRemoval] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -149,6 +147,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
         const data = await responseData<EditProfile>(response);
         if (controller.signal.aborted) return;
         setEdit(data);
+        if (data.photo === 'approved') setGallery(Array.from({ length: data.photoCount ?? 1 }, (_, i) => i));
         setName(data.name);
         setKeywords(data.aliases ?? []);
         setTagText('');
@@ -161,14 +160,6 @@ export function Editor({ editing = false }: { editing?: boolean }) {
     });
     return () => controller.abort();
   }, [editing]);
-
-  useEffect(() => {
-    const file = pendingFile ?? savedPreview;
-    if (!file) { setPreview(''); return; }
-    const url = URL.createObjectURL(file);
-    setPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [pendingFile, savedPreview]);
 
   function setResult(index: number, key: keyof Result, value: string) {
     setProfile((current) => ({ ...current, results: current.results.map((result, position) =>
@@ -188,16 +179,33 @@ export function Editor({ editing = false }: { editing?: boolean }) {
     setProfile((current) => ({ ...current, panel: { ...(current.panel ?? emptyPanel), [key]: value } }));
   }
 
-  async function choosePhoto(file?: File) {
+  function changePhotos(next: (number | string)[]) {
+    setGallery(next);
     setError('');
-    if (!file) return;
+    setMessage('');
+  }
+
+  async function choosePhotos(files: File[]) {
+    if (!files.length || processing || busy) return;
+    if (gallery.length + files.length > MAX_PHOTOS) {
+      setError('Choose up to ' + MAX_PHOTOS + ' photos in total.');
+      return;
+    }
     setProcessing(true);
     try {
-      setPendingFile(await webp(file));
-      setSelected(undefined);
-      setRemoval(false);
-    }
-    catch (err) { setError((err as Error).message); }
+      const next = [...gallery];
+      for (const file of files) {
+        const blob = await webp(file);
+        const encoded = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(',')[1]);
+          reader.onerror = () => reject(new Error('Could not read the photo. Choose it again.'));
+          reader.readAsDataURL(blob);
+        });
+        next.push(encoded);
+      }
+      changePhotos(next);
+    } catch (err) { setError((err as Error).message); }
     finally { setProcessing(false); }
   }
 
@@ -240,26 +248,20 @@ export function Editor({ editing = false }: { editing?: boolean }) {
     setError('');
     setMessage('');
     try {
-      const photoBase64 = pendingFile ? await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result).split(',')[1]);
-        reader.onerror = () => reject(new Error('Could not read the photo. Choose it again.'));
-        reader.readAsDataURL(pendingFile);
-      }) : undefined;
+      const keepPrivate = edit?.photo === 'pending' && !gallery.length;
       if (edit) {
-        const updated = await write<Pick<EditProfile, 'revision' | 'photo'>>('/api/profile/' + edit.id, {
-          profile, aliases, revision: edit.revision, photoBase64, removePhoto: removal, publishPhoto: publishPhoto && !removal,
+        const updated = await write<Pick<EditProfile, 'revision' | 'photo' | 'photoCount'>>('/api/profile/' + edit.id, {
+          profile, aliases, revision: edit.revision,
+          ...(keepPrivate ? { removePhoto: removal, publishPhoto: publishPhoto && !removal } : { gallery }),
         }, 'PUT', token);
         setEdit({ ...edit, ...updated, photo: updated.photo, profile, aliases });
-        if (photoBase64) setSavedPreview(pendingFile);
-        else if (removal) setSavedPreview(undefined);
-        setPendingFile(undefined);
+        setGallery(Array.from({ length: updated.photo === 'approved' ? updated.photoCount ?? 1 : 0 }, (_, i) => i));
         setRemoval(false);
         setReview(false);
         setPublishPhoto(false);
         setMessage('Changes saved.');
       } else {
-        const created = await write<{ editLink: string }>('/api/profile', { name, profile, aliases, photoBase64, challenge });
+        const created = await write<{ editLink: string }>('/api/profile', { name, profile, aliases, gallery, challenge });
         setLink(created.editLink);
       }
     } catch (err) {
@@ -277,12 +279,14 @@ export function Editor({ editing = false }: { editing?: boolean }) {
     heading.current?.focus({ preventScroll: true });
   }, [loaded, mode, review, link]);
 
-  const photo = removal ? undefined : preview || (edit?.photo === 'approved' ? '/api/photo' + searchPath(name).slice(7) : undefined);
+  const pictures = gallery.map(item => typeof item === 'number'
+    ? '/api/photo' + searchPath(name).slice(7) + '&index=' + item + '&v=' + edit?.revision
+    : 'data:image/webp;base64,' + item);
 
   const title = link ? 'Profile published' : review ? 'Review profile' : editing ? 'Edit profile' : 'Create a profile';
   const status = query && !editing ? (checkedName === query && availability ? availability : 'checking') : undefined;
   const taken = status === 'published' || status === 'unavailable';
-  const canSave = !!query && !busy && !processing && !taken && !tagError && status !== 'checking' && !link && (editing || !!challenge);
+  const canSave = profile.results.length > 0 && !!query && !busy && !processing && !taken && !tagError && status !== 'checking' && !link && (editing || !!challenge);
   const publicUrl = profilePath(name);
   const availabilityText = {
     checking: 'Checking availability…',
@@ -321,17 +325,10 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   const populated = !!profile.panel || profile.results.some(result => result.title || result.snippet || result.displayUrl || result.date || result.category);
   const panel = profile.panel;
   const facts = panel?.facts ?? [];
-  const extras = playfulResults(name).filter(({ result }) => !profile.results.some(item => item.displayUrl === result.displayUrl));
-
-  function selectPhoto(item?: DraftPhoto) {
-    setSelected(item);
-    setPendingFile(item && new Blob([Uint8Array.from(atob(item.base64), char => char.charCodeAt(0))], { type: 'image/webp' }));
-  }
-
   function applyDraft(draft: DraftPreview) {
-    if ((populated || pendingFile) && !window.confirm('Replace your current profile and photo with this draft?')) return false;
+    if ((populated || gallery.length) && !window.confirm('Replace your current profile and photos with this draft?')) return false;
     setSuggestions(draft.photos ?? []);
-    selectPhoto(draft.photos?.length === 1 ? draft.photos[0] : undefined);
+    setGallery(draft.photos?.length === 1 ? [draft.photos[0].base64] : []);
     setFilter('');
     setGenerated(true);
     setReview(true);
@@ -343,13 +340,14 @@ export function Editor({ editing = false }: { editing?: boolean }) {
     return true;
   }
 
-  function addResult(result: Result) {
+  function addResult(result: Result, expand = true) {
     const first = profile.results[0];
     const blank = profile.results.length === 1 && !first.title && !first.displayUrl && !first.snippet && !first.date && !first.category;
     const results = blank && result.title ? [result] : [...profile.results, result];
     setProfile({ ...profile, results });
     setFilter('');
-    if (!review) {
+    if (!expand) setActive(-1);
+    else if (!review) {
       setActive(results.length - 1);
       requestAnimationFrame(() => document.getElementById('title-' + (results.length - 1))?.focus());
     }
@@ -394,14 +392,54 @@ export function Editor({ editing = false }: { editing?: boolean }) {
     </div>}
     {tagError && <p role="alert">{tagError}</p>}
   </div>;
-  const playfulMenu = profile.results.length < MAX_RESULTS && extras.length > 0 && <details className="playful-results">
-    <summary>Playful results <ChevronDown size={15}/></summary>
-    <div className="playful-options">
-      {extras.map(({ id, label, result }) => <button type="button" key={id} disabled={busy} onClick={() => addResult(result)}>
-        <Plus size={15}/>{label}
-      </button>)}
+  const photoControls = <div className="editor-fields photo-editor">
+    <div className="editor-row">
+      <p>All photos are public on save. The main photo appears first.</p>
+      {gallery.length < MAX_PHOTOS && <label className="photo-upload">Add photos
+        <input className="sr-only" multiple aria-label="Add photos" id="profile-photo" type="file"
+          accept="image/jpeg,image/png,image/webp,image/avif" disabled={processing || busy}
+          onChange={event => { void choosePhotos(Array.from(event.target.files ?? [])); event.target.value = ''; }}/>
+      </label>}
     </div>
-  </details>;
+    {processing && <p role="status">Resizing photos…</p>}
+    {!!gallery.length && <div className="photo-strip">
+      {pictures.map((src, index) => <div key={index}>
+        <img src={src} alt={'Profile photo ' + (index + 1)} />
+        <button type="button" className="delete-photo" aria-label={'Remove photo ' + (index + 1)} disabled={processing || busy}
+          onClick={() => changePhotos(gallery.filter((_, i) => i !== index))}><X size={16}/></button>
+        {index === 0 ? <span>Main photo</span> : <button type="button" disabled={processing || busy}
+          onClick={() => changePhotos([gallery[index], ...gallery.filter((_, i) => i !== index)])}>Make main</button>}
+      </div>)}
+    </div>}
+    {gallery.length < MAX_PHOTOS && suggestions.some(item => !gallery.includes(item.base64)) && <>
+      <p>From your links</p>
+      <div className="draft-photos">
+        {suggestions.filter(item => !gallery.includes(item.base64)).map((item, index) =>
+          <button key={index} type="button" disabled={processing || busy} onClick={() => changePhotos([...gallery, item.base64])}>
+            <img src={'data:image/webp;base64,' + item.base64} alt={'Add suggested photo ' + (index + 1)} />{item.source}
+          </button>)}
+      </div>
+    </>}
+    {edit?.photo === 'pending' && (gallery.length ? <p>Saving replaces your private photo.</p> : <div className="editor-row">
+      {removal ? <p>Private photo will be removed on save.</p> :
+        <label className="option"><input type="checkbox" checked={publishPhoto}
+          onChange={event => setPublishPhoto(event.target.checked)} />Publish my existing photo when I save</label>}
+      <button type="button" onClick={() => setRemoval(!removal)}>{removal ? 'Undo removal' : 'Remove photo'}</button>
+    </div>)}
+  </div>;
+  const playfulMenu = <PlayfulPicker name={name} disabled={busy} full={profile.results.length >= MAX_RESULTS}
+    selected={({ result }) => profile.results.some(item => item.displayUrl === result.displayUrl)}
+    toggle={({ result }) => {
+      const existing = profile.results.find(item => item.displayUrl === result.displayUrl);
+      if (existing) {
+        if ((existing.title !== result.title || existing.snippet !== result.snippet) &&
+          !window.confirm('Remove this customized result?')) return;
+        setProfile({ ...profile, results: profile.results.filter(item => item !== existing) });
+        setActive(-1);
+      } else addResult(result, false);
+      setMessage('');
+      setError('');
+    }} />;
 
   const displayName = panel?.title && normalizeName(panel.title) === query ? panel.title : name;
   return <ProfileDashboard mode={mode} editing={editing} locked={!loaded || (editing && !edit)}
@@ -410,11 +448,11 @@ export function Editor({ editing = false }: { editing?: boolean }) {
       <div className="desk-intro">
         <h1 ref={heading} tabIndex={-1}>{editing && edit && !review && !link ? displayName : title}</h1>
         {populated && query && <button className="outline-action" type="button" onClick={exportFile}
-          title="Download profile text without the photo, keywords or private link"><Download size={15}/>Export JSON</button>}
+          title="Download profile text without photos, keywords or private link"><Download size={15}/>Export JSON</button>}
       </div>
       {importError && <p role="alert">{importError}</p>}
       {!loaded ? <p role="status">Loading…</p> : link ? <section className="published-profile">
-        <p>Your results are online. {pendingFile && 'Your photo is public.'}</p>
+        <p>Your results are online. {gallery.length > 0 && 'Your photos are public.'}</p>
         <div className="editor-actions">
           <a className="solid" href={publicUrl}>Open search page <ArrowRight size={16}/></a>
           <button onClick={async () => setMessage(await copyText(location.origin + publicUrl))}><Copy size={16}/>Copy search link</button>
@@ -435,29 +473,13 @@ export function Editor({ editing = false }: { editing?: boolean }) {
           {generated ? nameField : <div className="review-query"><Search size={18}/>{name.trim()}</div>}
           {tagsField}
           {generated && <>
-            <div className="photo-choice">
-              {photo && <img src={photo} alt="Selected profile photo" width={72} height={72}/>}
-              <div>
-                <h2>{photo ? 'Profile photo' : 'Add a photo'}</h2>
-                <p>{selected ? selected.source.replace(/^www\./, '') : photo ? 'Uploaded photo' : suggestions.length ? 'Choose a photo below.' : 'Upload a photo from your device.'}</p>
-              </div>
-              {photo && <button type="button" disabled={busy || processing} onClick={() => selectPhoto()}>Remove</button>}
-              <label className="photo-upload">{photo ? 'Replace' : 'Upload'}
-                <input type="file" className="sr-only" aria-label="Upload profile photo" accept="image/jpeg,image/png,image/webp,image/avif"
-                  disabled={processing || busy} onChange={event => { void choosePhoto(event.target.files?.[0]); event.currentTarget.value = ''; }}/>
-              </label>
-            </div>
-            {suggestions.length > 0 && !photo && <div className="draft-photos">
-              {suggestions.map((item, index) => <button type="button" key={index} disabled={busy || processing} onClick={() => selectPhoto(item)}>
-                <img src={'data:image/webp;base64,' + item.base64} alt={'Photo ' + (index + 1)} />
-                {item.source}
-              </button>)}
-            </div>}
+            <h2>Photos <small>{gallery.length} / {MAX_PHOTOS}</small></h2>
+            {photoControls}
             {playfulMenu}
+            {!profile.results.length && <p role="alert">Add at least one search result.</p>}
           </>}
-          <KnowledgePanel panel={panel} photo={generated ? undefined : photo} photoLabel="Profile photo preview" />
-          {processing && <p role="status">Resizing photo…</p>}
-          {(pendingFile || (publishPhoto && !removal)) && <p>This photo will be public when you {editing ? 'save' : 'publish'}.</p>}
+          <KnowledgePanel panel={panel} photo={generated ? undefined : pictures[0]} extraPhotos={generated ? [] : pictures.slice(1)} photoLabel="Profile photo preview" />
+          {!generated && (gallery.length > 0 || (publishPhoto && !removal)) && <p>Photos will be public when you {editing ? 'save' : 'publish'}.</p>}
           <ResultCards results={profile.results} query={query} />
           {!editing && <Challenge key={attempt} action="create" onToken={setChallenge} />}
           {taken && <p role="alert">{availabilityText[status]}</p>}
@@ -545,24 +567,8 @@ export function Editor({ editing = false }: { editing?: boolean }) {
               {playfulMenu}
             </section>
             <details id="photo" className="optional-fields">
-              <summary><ImageIcon size={17}/>Profile photo <span>{pendingFile ? 'Selected' : removal ? 'Removing' : edit?.photo === 'pending' ? (publishPhoto ? 'Publish on save' : 'Private') : edit?.photo === 'approved' ? 'Public' : 'Optional'}</span><ChevronDown size={16}/></summary>
-              <div className="editor-fields">
-                <p>Photos are public once saved. Choose a JPG, PNG, WebP or AVIF under 12 MB.</p>
-                <input aria-label="Choose a photo" id="profile-photo" type="file" accept="image/jpeg,image/png,image/webp,image/avif" disabled={processing}
-                  onChange={event => { void choosePhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
-                {processing && <p role="status">Resizing photo…</p>}
-                {pendingFile && <div className="editor-row">
-                  {preview && <img src={preview} alt="Selected photo" width={64} height={64}/>}
-                  <button type="button" disabled={processing} onClick={() => selectPhoto()}>Clear selection</button>
-                </div>}
-                {edit?.photo && !pendingFile && <div className="editor-row">
-                  {removal ? <p>Photo will be removed on save.</p> : edit.photo === 'pending' ?
-                    <label className="option"><input type="checkbox" checked={publishPhoto}
-                      onChange={event => setPublishPhoto(event.target.checked)} />Publish my existing photo when I save</label>
-                    : <p>Photo is public.</p>}
-                  <button type="button" disabled={processing} onClick={() => setRemoval(!removal)}>{removal ? 'Undo removal' : 'Remove photo'}</button>
-                </div>}
-              </div>
+              <summary><ImageIcon size={17}/>Photos <span>{gallery.length} / {MAX_PHOTOS}</span><ChevronDown size={16}/></summary>
+              {photoControls}
             </details>
             <details id="panel" className="optional-fields">
               <summary><Search size={17}/>Knowledge panel <span>{panel ? 'Added' : 'Optional'}</span><ChevronDown size={16}/></summary>

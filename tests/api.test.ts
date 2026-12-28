@@ -17,6 +17,7 @@ import { openAIDebates } from '../apps/api/debate-ai';
 import { DynamoStore } from '../apps/api/dynamo';
 import { ApiError, nameInput } from '../apps/api/validation';
 import { draftPhotos, publicAddress } from '../apps/api/draft-photos';
+import { playfulResults } from '../packages/shared/profile-draft';
 import { draftInput } from '../apps/api/profile-draft';
 
 const origin = 'https://googule.com';
@@ -851,6 +852,17 @@ test('draft photos prefer portraits, fall back to page previews and isolate fail
   assert.equal(input.links.length, 1);
 });
 
+test('all playful headlines are distinct, clearly fictional and publishable together', async () => {
+  const { create } = fixture();
+  const choices = playfulResults('Mishal Shanavas');
+  assert.equal(new Set(choices.map(item => item.id)).size, choices.length);
+  assert.equal(new Set(choices.map(item => item.result.displayUrl)).size, choices.length);
+  for (const { result } of choices) {
+    assert.match(result.snippet, /^Just for fun — .*Mishal Shanavas/);
+  }
+  assert.equal((await create('Mishal Shanavas', { profile: { results: choices.map(item => item.result) } })).status, 201);
+});
+
 test('agent publishing appends only the selected playful results once', async () => {
   const { request, store } = fixture();
   const { pass } = await (await request('/api/agent/grant', 'POST', { challenge: 'create' })).json();
@@ -1053,4 +1065,35 @@ test('older pending photos require an explicit owner edit to publish without upl
   assert.equal((await (await edit(2, true)).json()).photo, 'approved');
   assert.equal((await store.lookup('legacy photo'))?.entry?.photo?.key, photo.key);
   assert.equal((await request('/api/photo?q=legacy+photo')).status, 200);
+});
+
+test('gallery validates the whole selection, changes the main photo and cleans up removed files', async () => {
+  const { create, request, photos, store } = fixture();
+  const gallery = await Promise.all(['red', 'blue', 'yellow', 'orange'].map(async background =>
+    (await sharp({ create: { width: 30, height: 20, channels: 3, background } }).png().toBuffer()).toString('base64')));
+  assert.equal((await create('Lake album', { gallery: [...gallery, gallery[0]] })).status, 400);
+  assert.equal((await create('Lake album', { gallery: [0] })).status, 400);
+  const { id, editLink } = await (await create('Lake album', { gallery })).json();
+  const entry = (await store.lookup('lake album'))!.entry!;
+  const keys = [entry.photo!.key, ...entry.photo!.extraKeys!];
+  const edit = (revision: number, gallery: (string | number)[]) => request('/api/profile/' + id, 'PUT',
+    { profile: example, revision, gallery }, undefined, { 'x-googule-edit-token': new URL(editLink).hash.slice(7) });
+  const read = (index: number) => request('/api/photo?q=lake+album&index=' + index);
+  const lookup = await (await request('/api/search?q=lake+album')).json();
+  assert.equal(lookup.photoCount, 4);
+  assert.ok(!JSON.stringify(lookup).includes('uploads/'));
+  assert.equal((await read(4)).status, 404);
+  assert.equal((await read(-1)).status, 404);
+  assert.deepEqual(Buffer.from(await (await read(3)).arrayBuffer()), await photos.fetch(keys[3]));
+  assert.equal((await edit(1, [1, 1])).status, 400);
+  assert.equal((await edit(1, [0, 4])).status, 400);
+  assert.equal((await edit(1, [gallery[0], 'abcd'])).status, 422);
+  assert.equal((await edit(1, [3, 0])).status, 200);
+  assert.equal((await edit(1, [])).status, 409);
+  assert.deepEqual(Buffer.from(await (await read(0)).arrayBuffer()), await photos.fetch(keys[3]));
+  assert.equal(await photos.fetch(keys[1]), undefined);
+  assert.equal(await photos.fetch(keys[2]), undefined);
+  assert.equal((await edit(2, [])).status, 200);
+  assert.equal((await read(0)).status, 404);
+  for (const key of keys) assert.equal(await photos.fetch(key), undefined);
 });
