@@ -53,7 +53,7 @@ function field(value: unknown, label: string, limit: number, allowLineBreaks = f
 function displayUrl(value: unknown, label: string) {
   const clean = field(value, label, 180);
   if (!DISPLAY_URL_PATTERN.test(clean)) {
-    invalid(label + ' must be a domain or web address, such as digest.example/profile.');
+    invalid(label + ' must include a domain name.');
   }
   try {
     const url = new URL(/^https?:\/\//i.test(clean) ? clean : 'https://' + clean);

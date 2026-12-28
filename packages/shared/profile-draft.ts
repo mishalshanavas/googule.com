@@ -22,7 +22,7 @@ ${source.trim() || '[Add your public links or bio here]'}`;
 }
 
 export function playfulResults(name: string) {
-  const person = name.trim() || 'Alex';
+  const person = name.trim() || 'Someone';
   const jokes = [
     ['tabs', 'Browser tabs', 'open-tabs', '47 browser tabs cleared of all charges in mysterious music case',
       person + ' closed 47 tabs to find out which one was playing music. It was the phone.'],

@@ -8,6 +8,7 @@ import { SearchBox } from '../apps/web/components/brand';
 import { RelatedSearches, ResultCards } from '../apps/web/components/results';
 import { SearchNavigation, searchView, selectResults } from '../apps/web/components/search-navigation';
 import { SearchOverview } from '../apps/web/components/search-overview';
+import { playfulResults } from '../packages/shared/profile-draft';
 import { demoProfiles } from '../packages/shared/demo-profiles';
 import { firstName, searchPath, searchSubmissionPath } from '../packages/shared/profile';
 
@@ -145,4 +146,11 @@ test('profile results use local icons for known sites without fetching user-ente
     assert.ok(html.includes('src="/source-favicons/' + file + '"'));
   }
   assert.doesNotMatch(html, /src="https?:/);
+});
+
+test('playful results identify the joke without showing a fake source address', () => {
+  const results = playfulResults('Mishal Shanavas').map(item => item.result);
+  const html = renderToStaticMarkup(createElement(ResultCards, { results }));
+  assert.match(html, /Playful result/);
+  assert.doesNotMatch(html, /playground\.example/);
 });

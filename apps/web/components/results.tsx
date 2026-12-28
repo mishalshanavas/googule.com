@@ -34,6 +34,9 @@ export function resultSite(address: string) {
 function ResultSource({ displayUrl, favicon, url }: Pick<Result, 'displayUrl' | 'favicon' | 'url'>) {
   const aboutId = useId();
   const [failedIcon, setFailedIcon] = useState<string>();
+  if (!url && displayUrl.startsWith('playground.example/')) {
+    return <div className="result-source"><span className="source-name">Playful result</span></div>;
+  }
   const parts = displayUrl.trim().replace(/^https?:\/\//i, '').split(/[/?#]/);
   const site = parts[0].toLowerCase().replace(/^www\./, '').replace(/:\d+$/, '').replace(/\.$/, '');
   const source = resultSite(displayUrl);

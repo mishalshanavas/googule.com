@@ -8,7 +8,7 @@ import { KnowledgePanel, ResultCards, resultSite } from './results';
 import { ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Download, Check, ChevronDown, Copy, Eye, ImageIcon, PenLine, Plus, Search, Trash2, X } from 'lucide-react';
 import { ProfileAssistant } from './profile-assistant';
 import { PlayfulPicker } from './playful-picker';
-import { type DraftPreview, type DraftPhoto } from '../../../packages/shared/profile-draft';
+import { playfulResults, type DraftPreview, type DraftPhoto } from '../../../packages/shared/profile-draft';
 import { ProfileDashboard } from './profile-dashboard';
 
 const emptyResult: Result = { title: '', displayUrl: '', snippet: '' };
@@ -353,14 +353,26 @@ export function Editor({ editing = false }: { editing?: boolean }) {
     }
   }
 
+  function changeName(next: string) {
+    setName(next);
+    // Keep untouched joke templates in sync without overwriting hand-written copy.
+    if (!profile.results.some(item => item.displayUrl.startsWith('playground.example/'))) return;
+    const before = playfulResults(name);
+    const after = playfulResults(next);
+    setProfile(current => ({ ...current, results: current.results.map(item => {
+      const index = before.findIndex(({ result }) => result.displayUrl === item.displayUrl && result.snippet === item.snippet);
+      return index < 0 ? item : { ...item, snippet: after[index].result.snippet };
+    }) }));
+  }
+
   const nameField = <div className="editor-field">
     <div className="editor-row">
       <label htmlFor="profile-name">Name or topic{!manual && ' (optional)'}</label>
       <span id="availability" role="status">{editing ? 'Read only' : status && availabilityText[status]}</span>
     </div>
-    <input id="profile-name" aria-describedby="availability" aria-invalid={taken} placeholder="e.g. Nova Rook"
+    <input id="profile-name" aria-describedby="availability" aria-invalid={taken} placeholder={manual ? 'What should people search for?' : 'Infer from link or bio'}
       required={manual} pattern={/^(?!\s*#).*[\p{L}\p{N}].*$/u.source} readOnly={editing}
-      disabled={assisting || busy} maxLength={MAX_NAME_LENGTH} value={name} onChange={event => setName(event.target.value)} />
+      disabled={assisting || busy} maxLength={MAX_NAME_LENGTH} value={name} onChange={event => changeName(event.target.value)} />
   </div>;
   const tagsField = <div className="editor-field search-tags">
     <div className="editor-row">
@@ -369,7 +381,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
     </div>
     <div className="keyword-entry">
       <input id="search-tags" value={tagText} autoComplete="off" spellCheck={false} disabled={busy || assisting}
-        placeholder="Nickname, username or phrase" aria-describedby="tag-help" aria-invalid={!!tagError}
+        placeholder="Nickname or username" aria-describedby="tag-help" aria-invalid={!!tagError}
         onChange={event => setTagText(event.target.value)}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -381,7 +393,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
         disabled={busy || assisting || !!tagError || aliases.length === savedKeywords.length}>Add keyword</button>
     </div>
     <p id="tag-help">{tagText.trim() && aliases.length === savedKeywords.length
-      ? 'This name or keyword is already included.' : 'People can search for these phrases. Separate multiple phrases with commas.'}</p>
+      ? 'This name or keyword is already included.' : 'Separate search phrases with commas.'}</p>
     {savedKeywords.length > 0 && <div className="keyword-list">
       {savedKeywords.map(keyword => <button type="button" key={keyword} disabled={busy || assisting}
         aria-label={'Remove keyword ' + keyword} onClick={() => {
@@ -507,7 +519,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
               <div className="editor-row result-tools">
                 <h2>Search results <small>{profile.results.length} / {MAX_RESULTS}</small></h2>
                 {profile.results.length > 1 && <label className="result-filter"><Search size={15}/>
-                  <input type="search" placeholder="Filter search results" aria-label="Filter search results"
+                  <input type="search" placeholder="Filter by title, site or snippet" aria-label="Filter search results"
                     value={filter} onChange={event => { setFilter(event.target.value); setActive(-1); }}/></label>}
                 <button className="solid" type="button" disabled={profile.results.length >= MAX_RESULTS}
                   onClick={() => addResult({ ...emptyResult })}><Plus size={16}/>Add result</button>
@@ -522,23 +534,23 @@ export function Editor({ editing = false }: { editing?: boolean }) {
                 <summary onClick={event => { event.preventDefault(); setActive(active === index ? -1 : index); }}>
                   <span><ChevronDown size={15}/>{resultSite(result.displayUrl) && <img alt="" width={16} height={16} src={resultSite(result.displayUrl)?.favicon}/>}
                     <span>{result.title || 'Result ' + (index + 1)}</span></span>
-                  <span>{result.displayUrl || 'No address'}</span>
+                  <span>{result.displayUrl.startsWith('playground.example/') ? 'Playful result' : result.displayUrl || '—'}</span>
                   <span>{result.category ? RESULT_CATEGORIES[result.category] : 'General'}</span>
                 </summary>
                 <div className="editor-fields">
                   <div className="editor-field">
                     <label htmlFor={'title-' + index}>Title</label>
-                    <input id={'title-' + index} required pattern={/.*\S.*/.source} maxLength={100} placeholder="Nova Rook | Graphic designer"
+                    <input id={'title-' + index} required pattern={/.*\S.*/.source} maxLength={100} placeholder="Page or project title"
                       value={result.title} onChange={event => setResult(index, 'title', event.target.value)} />
                   </div>
                   <div className="editor-field">
                     <label htmlFor={'url-' + index}>Display URL</label>
-                    <input id={'url-' + index} required maxLength={180} placeholder="portfolio.example/work"
+                    <input id={'url-' + index} required maxLength={180} placeholder="Paste the page URL" autoCapitalize="none" spellCheck={false}
                       value={result.displayUrl} onChange={event => setResult(index, 'displayUrl', event.target.value)} />
                   </div>
                   <div className="editor-field">
                     <label htmlFor={'snippet-' + index}>Snippet</label>
-                    <textarea id={'snippet-' + index} required rows={3} maxLength={320} placeholder="Describe what this result is about."
+                    <textarea id={'snippet-' + index} required rows={3} maxLength={320} placeholder="What will people find on this page?"
                       value={result.snippet} onChange={event => setResult(index, 'snippet', event.target.value)} />
                   </div>
                   <details className="extra-fields">
@@ -581,9 +593,9 @@ export function Editor({ editing = false }: { editing?: boolean }) {
                   <label>Subtitle (optional)<input maxLength={100} value={panel.subtitle ?? ''} onChange={event => setPanel('subtitle', event.target.value)} /></label>
                   <label>Description<textarea required maxLength={600} rows={3} value={panel.description} onChange={event => setPanel('description', event.target.value)} /></label>
                   {facts.map((fact, index) => <div className="fact-row" key={index}>
-                    <input aria-label={'Fact ' + (index + 1) + ' label'} placeholder="Label" required pattern={/.*\S.*/.source} maxLength={60}
+                    <input aria-label={'Fact ' + (index + 1) + ' label'} placeholder="Fact name" required pattern={/.*\S.*/.source} maxLength={60}
                       value={fact.label} onChange={event => setPanel('facts', facts.map((item, i) => i === index ? { ...item, label: event.target.value } : item))} />
-                    <input aria-label={'Fact ' + (index + 1) + ' value'} placeholder="Value" required pattern={/.*\S.*/.source} maxLength={180}
+                    <input aria-label={'Fact ' + (index + 1) + ' value'} placeholder={fact.label.trim().toLowerCase() === 'location' ? 'City, country' : 'Details'} required pattern={/.*\S.*/.source} maxLength={180}
                       value={fact.value} onChange={event => setPanel('facts', facts.map((item, i) => i === index ? { ...item, value: event.target.value } : item))} />
                     <button type="button" aria-label={'Remove fact ' + (index + 1)} onClick={() => setPanel('facts', facts.filter((_, i) => i !== index))}><Trash2 size={16}/></button>
                   </div>)}

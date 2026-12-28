@@ -48,7 +48,7 @@ export function ProfileAssistant({ mode, name, aliases, onApply, onBusy, taken }
   return <section className="editor-fields">
       <label htmlFor="draft-source">{agent ? 'Public links or bio (optional)' : 'Portfolio link or bio'}</label>
       <textarea id="draft-source" rows={4} maxLength={6000} value={source} disabled={busy}
-        placeholder={agent ? 'Paste a portfolio link or describe your work and interests.' : 'Paste your portfolio URL or describe your work…'}
+        placeholder="Paste a public link or write a short bio"
         onChange={event => { setSource(event.target.value); setError(''); }} />
       {agent ? <>
         <PlayfulPicker name={name} disabled={busy} selected={({ id }) => fun.includes(id)}
@@ -64,7 +64,7 @@ export function ProfileAssistant({ mode, name, aliases, onApply, onBusy, taken }
             }}><Copy size={16}/>{copied === prompt ? 'Copied' : 'Copy draft prompt'}</button>
             <details><summary>View prompt <ChevronDown size={16}/></summary><pre>{prompt}</pre></details>
             <textarea value={response} disabled={busy} onChange={event => { setResponse(event.target.value); setError(''); }}
-              aria-label="Agent JSON" placeholder="Paste the JSON response here" rows={5} maxLength={15000} />
+              aria-label="Agent JSON" placeholder="Paste your agent’s JSON response" rows={5} maxLength={15000} />
             <button type="button" className="solid" disabled={busy || !response.trim()} onClick={prepare}>
               {busy ? 'Checking…' : 'Review import'}
             </button>
