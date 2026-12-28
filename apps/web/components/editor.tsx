@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ADMIN_HEADER } from '../../../packages/shared/admin';
-import { DISPLAY_URL_PATTERN, firstName, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PHOTOS, MAX_RESULTS, RESULT_CATEGORIES, normalizeName, profilePath, searchPath, uniqueKeywords, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
+import { DISPLAY_URL_PATTERN, firstName, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PHOTOS, MAX_RESULTS, RESULT_CATEGORIES, normalizeName, profilePath, searchPath, socialProfile, uniqueKeywords, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
 import { copyText, responseData, write } from './api';
 import { Challenge } from './challenge';
 import { KnowledgePanel, QuestionList, RelatedSearches, ResultCards, resultSite } from './results';
-import { ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Download, Check, ChevronDown, Copy, Eye, PenLine, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Download, Check, ChevronDown, Copy, Eye, PenLine, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
 import { ProfileAssistant } from './profile-assistant';
 import { PlayfulPicker } from './playful-picker';
 import { playfulResults, type DraftPreview, type DraftPhoto } from '../../../packages/shared/profile-draft';
@@ -19,6 +19,18 @@ import { ProfileDashboard } from './profile-dashboard';
 
 const emptyResult: Result = { title: '', displayUrl: '', snippet: '' };
 const emptyPanel: Panel = { title: '', description: '' };
+
+function suggestedThumbnails(results: Result[], count: number) {
+  if (!count) return results;
+  const feature = results.findIndex(result => result.featured);
+  let story = 0;
+  return results.map((result, index) => {
+    if (index === 0) return { ...result, thumbnail: 0 };
+    if (index === feature && count > 1) return { ...result, thumbnail: count - 1 };
+    if (result.category === 'news') return { ...result, thumbnail: ++story % count };
+    return result;
+  });
+}
 
 async function webp(file: File) {
   if (!/^image\/(?:jpeg|png|webp|avif)$/.test(file.type) || file.size > 12_000_000) {
@@ -73,7 +85,9 @@ export function Editor({ editing = false, admin, examplePhotos }: {
   const [linkedSources, setLinkedSources] = useState<string[]>([]);
   const [suggestions, setSuggestions] = useState<DraftPhoto[]>([]);
   const [gallery, setGallery] = useState<(number | string)[]>([]);
-  const [generated, setGenerated] = useState(false);
+  const [draftOrigin, setDraftOrigin] = useState<'ai' | 'import'>();
+  const generated = !!draftOrigin;
+  const autoThumbnails = useRef(false);
   const [active, setActive] = useState(editing ? -1 : 0);
   const [mobilePreview, setMobilePreview] = useState(false);
   const hiddenPanel = useRef<Panel | undefined>(undefined);
@@ -205,6 +219,8 @@ export function Editor({ editing = false, admin, examplePhotos }: {
       }));
       if (signal?.aborted) return;
       setGallery(photos);
+      setDraftOrigin(undefined);
+      autoThumbnails.current = false;
       setName(sampleName);
       setProfile(demoProfiles[sampleName]);
       setMode('manual');
@@ -223,6 +239,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
   }
 
   function setResult(index: number, key: keyof Result, value: string | number | boolean | undefined) {
+    if (key === 'thumbnail') autoThumbnails.current = false;
     setProfile((current) => ({ ...current, results: current.results.map((result, position) =>
       position === index ? { ...result, [key]: value } : result) }));
   }
@@ -241,12 +258,16 @@ export function Editor({ editing = false, admin, examplePhotos }: {
   }
 
   function changePhotos(next: (number | string)[]) {
+    if (autoThumbnails.current && next.length > gallery.length) {
+      setProfile(current => ({ ...current, results: suggestedThumbnails(current.results, next.length) }));
+    }
     setGallery(next);
     setError('');
     setMessage('');
   }
 
   function rearrangePhotos(index: number, makeMain: boolean) {
+    autoThumbnails.current = false;
     const order = gallery.map((_, i) => i).filter(i => i !== index);
     if (makeMain) order.unshift(index);
     changePhotos(order.map(i => gallery[i]));
@@ -383,7 +404,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     try {
       if (file.size > 32 * 1024) throw new Error('Choose a profile JSON file under 32 KB.');
       const draft = await write<DraftPreview>('/api/profile-draft', { import: await file.text() });
-      applyDraft(draft);
+      applyDraft(draft, 'import');
     } catch (failure) {
       setImportError((failure as Error).message);
     } finally {
@@ -407,19 +428,22 @@ export function Editor({ editing = false, admin, examplePhotos }: {
   const panel = profile.panel;
   const facts = panel?.facts ?? [];
   const featuredCount = profile.results.filter(result => result.featured).length;
-  function applyDraft(draft: DraftPreview) {
+  function applyDraft(draft: DraftPreview, origin: 'ai' | 'import' = 'ai') {
     if ((populated || gallery.length) && !window.confirm('Replace your current profile and photos with this draft?')) return false;
     setLinkedSources(draft.linkedSources ?? []);
     setSuggestions(draft.photos ?? []);
-    setGallery(draft.photos?.length === 1 ? [draft.photos[0].base64] : []);
+    const selected = draft.photos?.length === 1 ? [draft.photos[0].base64] : [];
+    setGallery(selected);
     setFilter('');
-    setGenerated(true);
+    setDraftOrigin(origin);
+    autoThumbnails.current = origin === 'ai';
     setSection('identity');
     setReview(true);
     setName(draft.name);
     hiddenPanel.current = undefined;
     // JSON imports contain text only. A previous gallery index cannot identify a new photo.
-    setProfile({ results: draft.results.map(({ thumbnail, ...result }) => result), panel: draft.panel });
+    const results = draft.results.map(({ thumbnail, ...result }) => result);
+    setProfile({ results: suggestedThumbnails(results, selected.length), panel: draft.panel });
     setMode('manual');
     setActive(-1);
     setError('');
@@ -582,6 +606,60 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     });
   }
 
+  function answerPrompt(tab: ProfileSection, selector: string) {
+    setSection(tab);
+    setReview(false);
+    setError('');
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(selector)?.focus());
+  }
+
+  const prompts = draftOrigin === 'ai' && review && panel && [
+    !panel.subtitle && {
+      question: 'How would you describe your role in one line?',
+      open: () => answerPrompt('panel', '#profile-subtitle'),
+    },
+    facts.length < 2 && {
+      question: 'Which fact about your work should stand out?',
+      open: () => {
+        setPanel('facts', [...facts, { label: '', value: '' }]);
+        answerPrompt('panel', '[aria-label="Fact ' + (facts.length + 1) + ' label"]');
+      },
+    },
+    !panel.socialLinks?.length && !profile.results.some(item => socialProfile(item.displayUrl)) && {
+      question: 'Which public social profile should we link?',
+      open: () => {
+        setPanel('socialLinks', ['']);
+        answerPrompt('links', '[data-social-link]');
+      },
+    },
+    gallery.length > 0 && !panel.photoCredit && {
+      question: 'Who should get photo credit?',
+      open: () => answerPrompt('photo', '#photo-credit'),
+    },
+    !panel.questions?.length && {
+      question: 'What do people often ask about your work?',
+      open: () => {
+        setPanel('questions', [{ question: '', answer: '' }]);
+        answerPrompt('questions', '[aria-label="Question 1"]');
+      },
+    },
+    !panel.relatedSearches?.length && {
+      question: 'What related topic should visitors explore?',
+      open: () => {
+        setPanel('relatedSearches', ['']);
+        answerPrompt('links', '[aria-label="Related search 1"]');
+      },
+    },
+    profile.results.length < MAX_RESULTS && !profile.results.some(item => item.category === 'news') && {
+      question: 'Is there a published news story about you?',
+      open: () => {
+        addResult({ ...emptyResult, category: 'news' });
+        setActive(profile.results.length);
+        answerPrompt('results', '#title-' + profile.results.length);
+      },
+    },
+  ].filter(item => !!item);
+
   const panelExtras = panel && <>
     {!!panel.socialLinks?.length && <ProfileLinks profile={profile} />}
     {!!panel.questions?.length && <QuestionList questions={panel.questions} />}
@@ -651,11 +729,19 @@ export function Editor({ editing = false, admin, examplePhotos }: {
           {generated ? nameField : <div className="review-query"><Search size={18}/>{name.trim()}</div>}
           {tagsField}
           {generated && <>
+            {prompts && prompts.length > 0 && <div className="draft-prompts">
+              <h2>Complete your profile <small>Optional</small></h2>
+              {prompts.map(item => <button type="button" key={item.question} onClick={item.open} disabled={busy || processing}>
+                {item.question}<ArrowRight size={16}/>
+              </button>)}
+            </div>}
             {linkedSources.length > 0 && <details className="optional-fields">
               <summary>Related pages read ({linkedSources.length})<ChevronDown size={15}/></summary>
               {linkedSources.map(url => <p key={url}><a href={url} rel="noopener noreferrer" target="_blank">{url}</a></p>)}
             </details>}
             <h2>Photos <small>{gallery.length} / {MAX_PHOTOS}</small></h2>
+            {draftOrigin === 'ai' && gallery.length < MAX_PHOTOS &&
+              <p>{gallery.length ? 'Which other photos should appear in the gallery?' : 'Which photo should lead your profile?'}</p>}
             {photoControls}
             {playfulMenu}
             {!profile.results.length && <p role="alert">Add at least one search result.</p>}
@@ -698,6 +784,13 @@ export function Editor({ editing = false, admin, examplePhotos }: {
             <ProfileTabs active={section} select={switchSection} />
             <TabPanel id="identity" active={section}>
               <div className="identity">{nameField}{tagsField}</div>
+              {!editing && !populated && !gallery.length &&
+                <button className="example-profile ai-start" type="button" disabled={processing}
+                  onClick={() => { setMode('ai'); setError(''); }}>
+                  <Sparkles size={20}/>
+                  <span>Start with Googule AI<small>Recommended for better results</small></span>
+                  <ArrowRight size={16}/>
+                </button>}
               {examplePhotos && !populated && !query && !gallery.length && !aliases.length &&
                 <button type="button" className="example-profile" disabled={processing} onClick={() => loadExample(examplePhotos)}>
                   <img src={examplePhotos[0]} alt="" />
@@ -786,7 +879,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
               <h2>Photos <small>{gallery.length} / {MAX_PHOTOS}</small></h2>
               {photoControls}
               {panel && <label>Photo credit (optional)
-                <input value={panel.photoCredit ?? ''} maxLength={80} placeholder="Photographer or source"
+                <input id="photo-credit" value={panel.photoCredit ?? ''} maxLength={80} placeholder="Photographer or source"
                   onChange={event => setPanel('photoCredit', event.target.value)} />
               </label>}
             </TabPanel>
@@ -795,7 +888,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
                 <label className="option"><input type="checkbox" checked={!!panel} onChange={event => togglePanel(event.target.checked)}/>Show a summary beside the results</label>
                 {panel && <>
                   <label>Panel title<input required pattern={/.*\S.*/.source} maxLength={100} value={panel.title} onChange={event => setPanel('title', event.target.value)} /></label>
-                  <label>Subtitle (optional)<input maxLength={100} value={panel.subtitle ?? ''} onChange={event => setPanel('subtitle', event.target.value)} /></label>
+                  <label>Subtitle (optional)<input id="profile-subtitle" maxLength={100} value={panel.subtitle ?? ''} onChange={event => setPanel('subtitle', event.target.value)} /></label>
                   <label>Description<textarea required maxLength={600} rows={3} value={panel.description} onChange={event => setPanel('description', event.target.value)} /></label>
                   <label>Source (optional)<input maxLength={180} value={panel.source ?? ''} onChange={event => setPanel('source', event.target.value)} /></label>
                   <p>The first two facts appear above the results.</p>
