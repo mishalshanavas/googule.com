@@ -213,14 +213,51 @@ export class DynamoStore implements Store {
     }
   }
 
+  async deleteProfile(name: string, entry: SavedProfile) {
+    const writes: NonNullable<TransactWriteCommandInput['TransactItems']> = [
+      { Update: {
+        TableName: this.table, Key: { pk: name },
+        ConditionExpression: 'entry.#id = :id AND entry.revision = :revision',
+        UpdateExpression: 'REMOVE entry, #hidden, reports ADD reportEpoch :one',
+        ExpressionAttributeNames: { '#id': 'id', '#hidden': 'hidden' },
+        ExpressionAttributeValues: { ':id': entry.id, ':revision': entry.revision, ':one': 1 },
+      } },
+      { Delete: { TableName: this.table, Key: { pk: '#id:' + entry.id } } },
+    ];
+    for (const key of phraseKeys(name, entry)) {
+      writes.push({ Update: {
+        TableName: this.table, Key: { pk: key },
+        ConditionExpression: 'phraseOwner = :name',
+        UpdateExpression: 'REMOVE phraseOwner',
+        ExpressionAttributeValues: { ':name': name },
+      } });
+    }
+    for (const key of profileKeys(name)) {
+      writes.push({ Update: {
+        TableName: this.table, Key: { pk: key },
+        UpdateExpression: 'DELETE #members :names',
+        ExpressionAttributeNames: { '#members': 'members' },
+        ExpressionAttributeValues: { ':names': new Set([name]) },
+      } });
+    }
+    try {
+      await this.db.send(new TransactWriteCommand({ TransactItems: writes }));
+      return true;
+    } catch (error) {
+      if (error instanceof TransactionCanceledException &&
+          error.CancellationReasons?.some(reason => reason.Code === 'ConditionalCheckFailed')) return false;
+      throw error;
+    }
+  }
+
   async update(name: string, previous: SavedProfile, next: SavedProfile) {
     try {
       const update = {
         TableName: this.table, Key: { pk: name },
-        ConditionExpression: 'entry.revision = :revision AND (attribute_not_exists(#hidden) OR #hidden = :false)',
+        ConditionExpression: 'entry.#id = :id AND entry.revision = :revision AND (attribute_not_exists(#hidden) OR #hidden = :false)',
         UpdateExpression: 'SET entry = :entry',
-        ExpressionAttributeNames: { '#hidden': 'hidden' },
-        ExpressionAttributeValues: { ':revision': previous.revision, ':entry': next, ':false': false },
+        ExpressionAttributeNames: { '#id': 'id', '#hidden': 'hidden' },
+        ExpressionAttributeValues: { ':id': previous.id, ':revision': previous.revision, ':entry': next, ':false': false },
       };
       const writes = this.phraseWrites(name, next, previous);
       if (writes.length) {

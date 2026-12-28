@@ -1179,6 +1179,31 @@ test('admin access is opt-in, separate from owner links, and lists only review f
   assert.equal(saved.revision, 2);
 });
 
+test('admin deletion removes a hidden profile and its photos and protects a replacement from stale edits', async () => {
+  const key = createToken();
+  const { create, request, store, photos } = fixture({ adminHash: tokenHash(key) });
+  const admin = (body: object) => request('/api/admin', 'POST', body, undefined, { 'x-googule-admin-key': key });
+  const name = 'river lake';
+  const { id } = await (await create(name, { aliases: ['river'] })).json();
+  const original = (await store.lookup(name))!.entry!;
+  const main = await photos.save(Buffer.from('main'));
+  const extra = await photos.save(Buffer.from('extra'));
+  const entry = { ...original, revision: 2, photo: { key: main, extraKeys: [extra], state: 'approved' as const } };
+  assert.ok(await store.update(name, original, entry));
+  const snapshot = { id, revision: 2, reports: 0, epoch: 0 };
+  assert.equal((await admin({ ...snapshot, action: 'hide' })).status, 200);
+  assert.equal((await admin({ action: 'delete', id, revision: 1 })).status, 409);
+  assert.equal((await request('/api/admin', 'POST', { action: 'delete', id, revision: 2 })).status, 403);
+  assert.equal((await admin({ action: 'delete', id, revision: 2 })).status, 200);
+  assert.equal(await store.nameForId(id), undefined);
+  assert.equal(await photos.fetch(main), undefined);
+  assert.equal(await photos.fetch(extra), undefined);
+  assert.deepEqual((await (await admin({ action: 'profiles' })).json()).profiles, []);
+  assert.equal((await create(name, { aliases: ['river'] })).status, 201);
+  assert.equal(await store.update(name, original, entry), false);
+  assert.equal((await admin({ action: 'delete', id, revision: 2 })).status, 404);
+});
+
 test('admin review checks report counts and revisions, hides aliases, and resets reporter eligibility', async () => {
   const key = createToken();
   const { create, request } = fixture({ adminHash: tokenHash(key) });

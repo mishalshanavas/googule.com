@@ -10,6 +10,10 @@ export interface Photo {
   state: 'pending' | 'approved';
 }
 
+export function photoKeys(photo?: Photo) {
+  return photo ? [photo.key, ...(photo.extraKeys ?? [])] : [];
+}
+
 export interface SavedProfile {
   icons?: Record<string, string>;
   id: string;
@@ -76,6 +80,7 @@ export interface Store {
   update(name: string, previous: SavedProfile, next: SavedProfile): Promise<boolean>;
   rate(key: string, expires: number, limit: number): Promise<boolean>;
   report(name: string, reporter: string): Promise<'recorded' | 'duplicate' | 'hidden' | 'retry'>;
+  deleteProfile(name: string, entry: SavedProfile): Promise<boolean>;
 }
 
 export function phraseKeys(name: string, entry: SavedProfile) {
@@ -220,9 +225,22 @@ export class MemoryStore implements Store {
     return true;
   }
 
+  async deleteProfile(name: string, entry: SavedProfile) {
+    const row = this.names.get(name);
+    if (row?.entry?.id !== entry.id || row.entry.revision !== entry.revision) return false;
+    this.names.set(name, { reportEpoch: (row.reportEpoch ?? 0) + 1 });
+    this.ids.delete(entry.id);
+    for (const key of phraseKeys(name, entry)) {
+      const alias = this.names.get(key);
+      if (alias?.phraseOwner === name) delete alias.phraseOwner;
+    }
+    for (const key of profileKeys(name)) this.buckets.get(key)?.delete(name);
+    return true;
+  }
+
   async update(name: string, previous: SavedProfile, next: SavedProfile) {
     const row = this.names.get(name);
-    if (!row || row.hidden || row.entry?.revision !== previous.revision) return false;
+    if (!row || row.hidden || row.entry?.id !== previous.id || row.entry.revision !== previous.revision) return false;
     if (!this.indexPhrases(name, next, previous)) return false;
     this.names.set(name, { ...row, entry: next });
     return true;

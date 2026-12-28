@@ -9,9 +9,11 @@ import { write } from './api';
 import { Brand } from './brand';
 import { Editor } from './editor';
 
-type Change = { action: ReviewAction; row: AdminProfile } | { action: 'end'; row: AdminDebate };
-const labels = { hide: 'Hide profile', restore: 'Restore profile', clear: 'Clear reports', end: 'End debate' };
+type Change = { action: ReviewAction | 'delete'; row: AdminProfile } | { action: 'end'; row: AdminDebate };
+const labels = { hide: 'Hide profile', restore: 'Restore profile',
+  clear: 'Clear reports', delete: 'Delete profile', end: 'End debate' };
 const descriptions = {
+  delete: 'This permanently deletes the profile and its photos, releases its aliases, and disables all edit links. You cannot undo this.',
   hide: 'The profile and its photos will be unavailable in search. You can restore it later.',
   restore: 'The profile will be visible again and its report count will reset.',
   clear: 'The report count will reset. Previous reporters can submit a new report.',
@@ -87,6 +89,12 @@ export function Admin() {
         await request(key, { action: 'end', id: change.row.id });
         setDebates(debates.filter(item => item.id !== change.row.id));
         setNotice('Debate ended.');
+      } else if (change.action === 'delete') {
+        const { id, revision } = change.row;
+        const result = await request<{ photoCleanupFailed: boolean }>(key, { action: 'delete', id, revision });
+        setProfiles(profiles.filter(row => row.id !== id));
+        setNotice('Profile deleted.');
+        if (result.photoCleanupFailed) setError('Some photos could not be removed from storage.');
       } else {
         const { id, revision, reports, epoch } = change.row;
         const updated = await request<AdminProfile>(key, { action: change.action, id, revision, reports, epoch });
@@ -154,6 +162,7 @@ export function Admin() {
               </>}
               {!row.blocked && <button disabled={busy} onClick={() => setChange({ action: row.hidden ? 'restore' : 'hide', row })}>
                 {row.hidden ? 'Restore' : 'Hide'}</button>}
+              <button className="delete-action" disabled={busy} onClick={() => setChange({ action: 'delete', row })}>Delete</button>
             </div>
           </article>) : topics.map(row => <article key={row.id}>
             <div><strong>{row.topic}</strong><small>Ends {new Date(row.expiresAt).toLocaleString()}</small></div>
@@ -192,7 +201,8 @@ export function Admin() {
           <strong>{change.action === 'end' ? change.row.topic : change.row.name}</strong>
           <p>{descriptions[change.action]}</p>
           <div className="admin-actions"><button disabled={busy} onClick={() => setChange(undefined)}>Cancel</button>
-            <button disabled={busy} className="primary-action" onClick={confirm}>{labels[change.action]}</button></div>
+            <button disabled={busy} className={change.action === 'delete' ? 'delete-action' : 'primary-action'}
+              onClick={confirm}>{labels[change.action]}</button></div>
         </>}
       </dialog>
     </div>}

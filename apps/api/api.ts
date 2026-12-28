@@ -9,7 +9,7 @@ import { blockedName, blockedText } from '../../packages/shared/moderation';
 import { FOOTER } from '../../packages/shared/copy';
 import { EDIT_HEADER, createToken, tokenHash, verifyToken, viewerKey, type Action, type VerifyChallenge } from './auth';
 import { inlinePhoto, sanitizePhoto, type Photos, type MemoryPhotos } from './photos';
-import { resolveSearch, type DebateEntry, type DebateRecord, type NameRecord, type Photo, type SavedProfile, type Store } from './store';
+import { photoKeys, resolveSearch, type DebateEntry, type DebateRecord, type NameRecord, type Photo, type SavedProfile, type Store } from './store';
 import { ApiError, nameInput, profileInput, record, searchAliases, uploadId, writeName } from './validation';
 import { debateMatcher } from './debate-matcher';
 import { discoverProfile } from './profile-match';
@@ -61,10 +61,6 @@ async function getJson(req: Request) {
   let parsed: unknown;
   try { parsed = JSON.parse(bytes.toString('utf8')); } catch { throw new ApiError(400, 'Send valid JSON.'); }
   return record(parsed, 'Request');
-}
-
-function photoKeys(photo?: Photo) {
-  return photo ? [photo.key, ...(photo.extraKeys ?? [])] : [];
 }
 
 function publicView(name: string, row?: NameRecord): Lookup {
@@ -364,7 +360,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
 
       if (req.method === 'POST' && path === '/api/admin') {
         await checkAdmin(req, verifiedIp);
-        return json(await adminAction(store, await getJson(req), now()), 200, NOINDEX);
+        return json(await adminAction(store, await getJson(req), now(), photos), 200, NOINDEX);
       }
 
       if (req.method === 'POST' && path === '/api/stances') return await createDebate(req, verifiedIp);
