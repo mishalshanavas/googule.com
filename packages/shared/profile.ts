@@ -176,3 +176,17 @@ export function requestLimit(path: string) {
   if (path === '/api/profile-draft') return 32 * 1024;
   return /^\/api\/profile(?:\/[a-f0-9-]{36})?$/.test(path) ? 1_350_000 : 16 * 1024;
 }
+
+export function validDisplayUrl(text: string) {
+  if (!DISPLAY_URL_PATTERN.test(text) || text.includes('\\')) return false;
+  try {
+    const url = new URL(/^https?:\/\//i.test(text) ? text : 'https://' + text);
+    return url.hostname.includes('.') && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+export function validSearchPhrase(name: string, limit = MAX_NAME_LENGTH) {
+  return !name.startsWith('#') && name.length <= limit && /[\p{L}\p{N}]/u.test(name) && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(name);
+}

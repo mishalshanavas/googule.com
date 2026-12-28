@@ -1,7 +1,8 @@
 'use client';
 
 import { ArrowUp, SquarePen, Share2 } from 'lucide-react';
-import { ProfileHighlights, ProfileLinks } from './profile-highlights';
+import { ProfileResults } from './profile-results';
+import { ProfileLinks } from './profile-highlights';
 import { useEffect, useRef, useState } from 'react';
 import { firstName, MAX_NAME_LENGTH, PAGE_SIZE, searchPath } from '../../../packages/shared/profile';
 import { STORIES_PER_PAGE, debateCommand, debatePath, type SearchResponse } from '../../../packages/shared/debate';
@@ -11,7 +12,7 @@ import { Challenge } from './challenge';
 import { copyText, responseData, write } from './api';
 import { DebateOverview, forgetDebate } from './debate';
 import { ProfileAsk } from './profile-ask';
-import { ImageGrid, KnowledgePanel, PeopleAlsoAsk, RelatedSearches, ResultCards } from './results';
+import { ImageGrid, KnowledgePanel, RelatedSearches, ResultCards } from './results';
 import { SearchNavigation, searchView, searchViewPath, selectResults, viewLabels } from './search-navigation';
 import { SearchOverview } from './search-overview';
 
@@ -237,10 +238,6 @@ export function Search({ examplePhotos }: { examplePhotos: string[] }) {
   const start = (page - 1) * PAGE_SIZE;
   const pageResults = results.slice(start, start + PAGE_SIZE);
   const showProfile = profile && view === 'all';
-  const showQuestions = showProfile && page === 1;
-  const stories = showQuestions && !newest
-    ? pageResults.slice(1).filter(result => result.category === 'news').slice(0, 4) : [];
-  const remaining = pageResults.slice(1).filter(result => !stories.includes(result));
   const query = searchPath(profileName).slice('/search'.length);
   const approvedPhoto = lookup?.status === 'published' && lookup.hasPhoto ? '/api/photo' + query : undefined;
   const pictures = example ? examplePhotos : approvedPhoto && lookup?.status === 'published'
@@ -289,14 +286,15 @@ export function Search({ examplePhotos }: { examplePhotos: string[] }) {
 
   return <>
     <div id="search-top" />
-    <nav className="search-rail" aria-label="Quick links">
+    {!profile && <nav className="search-rail" aria-label="Quick links">
       <a className="rail-brand" href="/" aria-label="Googule home">G<span>u</span></a>
       <a href={example ? sampleEditor : '/create'} title="Create profile" aria-label="Create profile"><SquarePen size={19} /></a>
       <a href="#search-top" title="Back to top" aria-label="Back to top"><ArrowUp size={20} /></a>
-    </nav>
-    <header className="search-header">
+    </nav>}
+    <header className="search-header" data-profile={!!profile || undefined}>
       <Brand />
       <SearchBox initial={startingDebate && debateCommand(name)?.topic === '' ? name + ' ' : name} key={name} inputId={searchInputId} />
+      {profile && <a className="create-shortcut" href={example ? sampleEditor : '/create'} title="Create profile" aria-label="Create profile"><SquarePen size={19} /></a>}
       {(profile || debate || web) && <button className="share-search" type="button" aria-label="Copy link"
         title="Copy link" onClick={copySearchLink}><Share2 size={18} /></button>}
       <button type="button" className="guest-avatar" popoverTarget="guest-menu" aria-label="Guest menu, not signed in" title="Not signed in">
@@ -349,31 +347,30 @@ export function Search({ examplePhotos }: { examplePhotos: string[] }) {
           href={'https://www.google.com/search?' + new URLSearchParams({ q: name })}>Search Google</a>}
       </div>}
       {lookup?.status === 'unavailable' && <h1 className="empty-title">This search is unavailable.</h1>}
-      {(profile || web) && <>
-        {showProfile && (profile.panel || pictures.length > 0 || profile.results.some(result => result.featured)) && <section className="profile-intro" aria-label="Profile overview">
-          {example && <a className="use-example" href={sampleEditor}><SquarePen size={15} />Use template</a>}
-          <h2>{profile.panel?.title ?? profileName}</h2>
-          {profile.panel?.subtitle && <p>{profile.panel.subtitle}</p>}
-          {page === 1 && <ProfileHighlights profile={profile} pictures={pictures}
-            label={profile.panel?.title ?? profileName} />}
-        </section>}
+      {showProfile && page === 1 ?
+        <>
+          <div className="profile-ai">
+            <SearchOverview name={name} profile={profile} onAsk={askOpen ? undefined : toggleAsk} />
+            {askOpen ? <ProfileAsk profile={profile} name={name} onClose={toggleAsk} /> :
+              <div className="profile-ai-prompt">Have a question about this profile?
+                <button type="button" onClick={toggleAsk}>Ask AI</button>
+              </div>}
+          </div>
+          <ProfileResults profile={profile} name={profileName} pictures={pictures} results={pageResults}
+            newest={newest} newsLink={searchViewPath(profileName, 'news', newest, basePath)}
+            action={example && <a className="use-example" href={sampleEditor}><SquarePen size={15} />Use template</a>}/>
+        </> : (profile || web) && <>
+        {showProfile && (profile.panel || pictures.length > 0 || profile.results.some(result => result.featured)) &&
+          <section className="profile-intro" aria-label="Profile overview">
+            <h2>{profile.panel?.title ?? profileName}</h2>
+            {profile.panel?.subtitle && <p>{profile.panel.subtitle}</p>}
+          </section>}
         <div className="results-grid">
           <div className="results-column">
-            {profile && view === 'all' && page === 1 &&
-              <SearchOverview name={name} profile={profile} onAsk={askOpen ? undefined : () => setAskOpen(true)} />}
             {askOpen && profile && <ProfileAsk profile={profile} name={name} onClose={toggleAsk} />}
             {profile && view === 'images' ? <ImageGrid images={pictures.map(url => ({ title: profile.panel?.title ?? name, url, thumb: url }))} /> : <>
-              {results.length > 0 ? <ResultCards pictures={pictures} results={showQuestions ? pageResults.slice(0, 1) : pageResults} start={start} query={name} /> :
+              {results.length > 0 ? <ResultCards pictures={pictures} results={pageResults} start={start} query={name} /> :
                 <p className="result-stats">No results in {viewLabels[view]} for “{name}”.</p>}
-              {showQuestions && <>
-                <PeopleAlsoAsk panel={profile.panel} results={profile.results} />
-                {stories.length > 0 && <section className="top-stories">
-                  <h2>Top stories</h2>
-                  <ResultCards compact pictures={pictures} results={stories} query={name} />
-                  <a href={searchViewPath(profileName, 'news', newest, basePath)}>All news</a>
-                </section>}
-                {remaining.length > 0 && <ResultCards pictures={pictures} results={remaining} start={1} query={name} />}
-              </>}
               {showProfile && !profile.panel && <RelatedSearches name={name} />}
             </>}
           </div>
@@ -391,6 +388,7 @@ export function Search({ examplePhotos }: { examplePhotos: string[] }) {
             aria-label={'Page ' + number} onClick={() => goToPage(number)}>{number}</button>)}
         {page < total && <button onClick={() => goToPage(page + 1)}>Next</button>}
       </nav>}
+      {profile && <a className="profile-top" href="#search-top"><ArrowUp size={16}/>Back to top</a>}
       {profile && !example && <div id="report-name" className="report" tabIndex={-1}>
         {!reporting && <button className="text-button" onClick={() => { setMessage(''); setReporting(true); }}>Report this name</button>}
         {reporting && <>

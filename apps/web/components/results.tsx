@@ -82,7 +82,7 @@ function highlightTerms(text: string, terms: Set<string>) {
     terms.has(part.toLowerCase()) ? <strong key={index}>{part}</strong> : part);
 }
 
-export function ResultCards({ results, start = 0, query = '', pictures = [], compact = false, onEdit }: { results: Result[]; compact?: boolean; pictures?: string[]; start?: number; query?: string; onEdit?: (index: number) => void }) {
+export function ResultCards({ results, start = 0, query = '', pictures = [], compact = false, onEdit, originalResults }: { results: Result[]; originalResults?: Result[]; compact?: boolean; pictures?: string[]; start?: number; query?: string; onEdit?: (index: number) => void }) {
   const terms = new Set(query.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu));
   return <ol className="result-list" start={start + 1}>
     {results.map((result, index) => {
@@ -90,8 +90,9 @@ export function ResultCards({ results, start = 0, query = '', pictures = [], com
       const thumbnail = result.thumbnail === undefined ? undefined : pictures[result.thumbnail];
       const date = result.date && Number.isFinite(Date.parse(result.date))
         ? <time dateTime={result.date}>{resultDate.format(new Date(result.date))}</time> : null;
-      return <li className="result-card" key={start + index}>
-        {onEdit && <button type="button" className="preview-edit" onClick={() => onEdit(index)} aria-label={'Edit preview result ' + (index + 1)}>Edit</button>}
+      const originalIndex = originalResults ? originalResults.indexOf(result) : index;
+      return <li className="result-card" key={start + index} data-result-index={onEdit ? originalIndex : undefined}>
+        {onEdit && <button type="button" className="preview-edit" onClick={() => onEdit(originalIndex)} aria-label={'Edit preview result ' + (originalIndex + 1)}>Edit</button>}
         {result.featured && <small className="feature-label"><Star size={12}/> Featured</small>}
         {thumbnail && <img className="result-thumbnail" src={thumbnail} alt="" loading="lazy" />}
         {result.displayUrl && <ResultSource displayUrl={result.displayUrl} favicon={result.favicon} url={url} />}
@@ -127,8 +128,8 @@ function PhotoGallery({ pictures, label }: { pictures: string[]; label: string }
   </div>;
 }
 
-export function KnowledgePanel({ panel, photo, extraPhotos = [], photoLabel, inSearch = false }: {
-  panel?: Profile['panel']; photo?: string; extraPhotos?: string[]; photoLabel?: string; inSearch?: boolean;
+export function KnowledgePanel({ website, panel, photo, extraPhotos = [], photoLabel, inSearch = false }: {
+  website?: URL; panel?: Profile['panel']; photo?: string; extraPhotos?: string[]; photoLabel?: string; inSearch?: boolean;
 }) {
   if (!panel && !photo) return null;
   const picture = photo && (extraPhotos.length
@@ -140,6 +141,9 @@ export function KnowledgePanel({ panel, photo, extraPhotos = [], photoLabel, inS
       {!inSearch && photo && panel.photoCredit && <small>{panel.photoCredit}</small>}
       <h2>{inSearch ? 'About' : panel.title}</h2>
       {!inSearch && panel.subtitle && <p className="subtle">{panel.subtitle}</p>}
+      {inSearch && website && <a className="profile-website" href={website.href} target="_blank" rel="noopener noreferrer">
+        <Globe size={15}/>{website.hostname.replace(/^www\./, '')}
+      </a>}
       {inSearch && picture}
       <p>{panel.description}</p>
       {panel.source && <p className="knowledge-source">{panel.source}</p>}
@@ -203,7 +207,7 @@ export function QuestionList({ questions }: { questions: { question: string; ans
   </section>;
 }
 
-export function RelatedSearches({ name, panel }: { name: string; panel?: Panel }) {
+export function RelatedSearches({ name, panel, newTab }: { name: string; panel?: Panel; newTab?: boolean }) {
   const subject = panel?.title ?? name;
   const terms = panel?.facts?.map(({ label }) => label.toLowerCase()) ?? [];
   const custom = panel?.relatedSearches;
@@ -216,7 +220,7 @@ export function RelatedSearches({ name, panel }: { name: string; panel?: Panel }
   return <section className="related" aria-labelledby={headingId}>
     <h2 id={headingId}>People also search for</h2>
     <div className="related-list">
-      {related.map((query) => <a key={query} href={searchPath(query)}>
+      {related.map((query) => <a key={query} href={searchPath(query)} target={newTab ? "_blank" : undefined} rel={newTab ? "noopener noreferrer" : undefined}>
         <span>{custom?.length ? query : <>{subject} <strong>{query.slice(subject.length + 1)}</strong></>}</span>
         <Search size={18} aria-hidden="true" />
       </a>)}

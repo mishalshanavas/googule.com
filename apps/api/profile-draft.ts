@@ -15,7 +15,7 @@ export function parseDraft(input: unknown): ProfileDraft {
   writeName(body.name);
   const name = String(body.name).trim();
   if (name.length > 80 || blockedText(name)) throw new ApiError(400, 'Choose a different profile name.');
-  return { name, ...profileInput(body) };
+  return { name, ...profileInput({ results: body.results, panel: body.panel }) };
 }
 
 export function draftInput(name: unknown, source: unknown) {

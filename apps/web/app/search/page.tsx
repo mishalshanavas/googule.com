@@ -1,4 +1,3 @@
-import './profile.css';
 import type { Metadata } from 'next';
 import { examplePhotos } from '../../assets/maple';
 import { Search } from '../../components/search';

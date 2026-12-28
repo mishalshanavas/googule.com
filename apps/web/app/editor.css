@@ -513,3 +513,35 @@
 .draft-prompts button:hover { text-decoration: underline; }
 .draft-prompts svg { flex: none; }
 .ai-start svg:first-child { margin-left: 0; color: #8fcfc3; }
+
+.draft-controls { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+.draft-notice { width: 100%; text-align: right; color: var(--ink); }
+.profile-editor main:has(.profile-review) { max-width: 1156px; }
+.profile-editor .profile-review { max-width: none; }
+.profile-editor .profile-layout { --search-border: var(--line); --brand-bg: #23334a; }
+.profile-editor .profile-layout .profile-intro h2 { font-size: 25px; }
+.profile-editor .profile-layout .featured-result { background: var(--tile); padding: 15px; }
+.profile-editor .profile-layout .profile-jumps button { display: inline-flex; align-items: center; color: var(--ink); background: var(--tile); }
+.profile-editor .profile-layout .profile-jumps button:hover { background: var(--hover); }
+.profile-editor .profile-layout .profile-highlights > .featured-result:has(.featured-image) { padding: 0 14px 14px; }
+.profile-editor .profile-layout .profile-sidebar .knowledge { margin: 0; padding: 0; background: transparent; }
+.profile-editor .profile-layout .profile-sidebar h2 { font-size: 18px; }
+.profile-editor .profile-layout .result-title a { display: inline; color: var(--link); }
+.profile-editor .profile-layout .source-link { min-width: 0; }
+.profile-editor .profile-layout .display-url, .profile-editor .profile-layout .source-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.profile-editor .profile-layout .profile-links a, .profile-editor .profile-layout .related-list a {
+  background: var(--soft);
+  padding: 8px 12px;
+}
+.profile-editor .profile-layout .results-grid { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 24px; }
+@container profile (max-width: 780px) {
+  .profile-editor .profile-layout .results-grid { grid-template-columns: minmax(0, 1fr); }
+  .profile-editor .profile-layout .profile-sidebar { padding: 16px 0 0; border-left: 0; border-top: 1px solid var(--line); }
+}
+@container profile (max-width: 600px) {
+  .profile-editor .profile-layout .profile-highlights > .featured-result:has(.featured-image) { display: grid; padding: 12px; }
+}

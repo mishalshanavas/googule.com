@@ -1,4 +1,4 @@
-import { DISPLAY_URL_PATTERN, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PROFILE_BYTES, MAX_RESULTS, MAX_PHOTOS, socialProfile, isResultCategory, normalizeName, phraseKey, type Profile } from '../../packages/shared/profile';
+import { validDisplayUrl, validSearchPhrase, DISPLAY_URL_PATTERN, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PROFILE_BYTES, MAX_RESULTS, MAX_PHOTOS, socialProfile, isResultCategory, normalizeName, phraseKey, type Profile } from '../../packages/shared/profile';
 import { blockedName, blockedText } from '../../packages/shared/moderation';
 
 export class ApiError extends Error {
@@ -19,7 +19,7 @@ export function record(value: unknown, label: string): Record<string, unknown> {
 export function nameInput(value: unknown, limit = MAX_NAME_LENGTH) {
   if (typeof value !== 'string') invalid('Enter a search phrase.');
   const name = normalizeName(value);
-  if (!name || name.startsWith('#') || name.length > limit || !/[\p{L}\p{N}]/u.test(name) || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(name)) {
+  if (!validSearchPhrase(name, limit)) {
     invalid('Enter a search phrase of up to ' + limit + ' characters using letters or numbers.');
   }
   return name;
@@ -55,12 +55,7 @@ function displayUrl(value: unknown, label: string) {
   if (!DISPLAY_URL_PATTERN.test(clean)) {
     invalid(label + ' must include a domain name.');
   }
-  try {
-    const url = new URL(/^https?:\/\//i.test(clean) ? clean : 'https://' + clean);
-    if (!url.hostname.includes('.') || url.username || url.password || clean.includes('\\')) throw new Error();
-  } catch {
-    invalid(label + ' must be a valid web address.');
-  }
+  if (!validDisplayUrl(clean)) invalid(label + ' must be a valid web address.');
   return clean;
 }
 

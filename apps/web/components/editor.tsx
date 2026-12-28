@@ -2,20 +2,28 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ADMIN_HEADER } from '../../../packages/shared/admin';
-import { DISPLAY_URL_PATTERN, firstName, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PHOTOS, MAX_RESULTS, RESULT_CATEGORIES, normalizeName, profilePath, searchPath, socialProfile, uniqueKeywords, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
+import { validDisplayUrl, validSearchPhrase, MAX_PROFILE_BYTES, firstName, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PHOTOS, MAX_RESULTS, RESULT_CATEGORIES, normalizeName, profilePath, searchPath, socialProfile, uniqueKeywords, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
 import { copyText, responseData, write } from './api';
 import { Challenge } from './challenge';
-import { KnowledgePanel, QuestionList, RelatedSearches, ResultCards, resultSite } from './results';
-import { ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Download, Check, ChevronDown, Copy, Eye, PenLine, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { resultSite } from './results';
+import { ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Download, Check, ChevronDown, Copy, Eye, PenLine, Plus, Save, Search, Sparkles, Trash2, X } from 'lucide-react';
 import { ProfileAssistant } from './profile-assistant';
 import { PlayfulPicker } from './playful-picker';
 import { playfulResults, type DraftPreview, type DraftPhoto } from '../../../packages/shared/profile-draft';
 import { creationMode, type CreationMode } from './creation-methods';
-import { ProfileLinks } from './profile-highlights';
+import { ProfileResults } from './profile-results';
 import { PanelFields, validateSocialLinks } from './panel-fields';
 import { demoProfiles, sampleName } from '../../../packages/shared/demo-profiles';
 import { ProfileTabs, TabPanel, profileTabs, type ProfileSection } from './profile-tabs';
 import { ProfileDashboard } from './profile-dashboard';
+import { hasResultContent, parseBrowserDraft, profileText, remapPhotos, type BrowserDraft } from './editor-state';
+
+const draftKey = 'googule-create-draft-v1';
+
+function readDraft(): BrowserDraft | undefined {
+  const value = localStorage.getItem(draftKey);
+  return value === null ? undefined : parseBrowserDraft(value);
+}
 
 const emptyResult: Result = { title: '', displayUrl: '', snippet: '' };
 const emptyPanel: Panel = { title: '', description: '' };
@@ -81,6 +89,10 @@ export function Editor({ editing = false, admin, examplePhotos }: {
   const [mode, setMode] = useState<CreationMode>('manual');
   const [section, setSection] = useState<ProfileSection>('identity');
   const nextTab = profileTabs[profileTabs.findIndex(tab => tab.id === section) + 1];
+  const [source, setSource] = useState('');
+  const [savedDraft, setSavedDraft] = useState<string>();
+  const [draftNotice, setDraftNotice] = useState('');
+  const savedVersion = useRef<string | undefined>(undefined);
   const [review, setReview] = useState(false);
   const [linkedSources, setLinkedSources] = useState<string[]>([]);
   const [suggestions, setSuggestions] = useState<DraftPhoto[]>([]);
@@ -117,22 +129,25 @@ export function Editor({ editing = false, admin, examplePhotos }: {
   const [availability, setAvailability] = useState<Lookup['status'] | 'checking' | 'unknown'>();
   const initialToken = useRef<string | null>(null);
   const query = normalizeName(name);
+  const invalidPhrase = !!query && !validSearchPhrase(query);
+  const oversized = new TextEncoder().encode(JSON.stringify(profile)).length > MAX_PROFILE_BYTES;
   const savedKeywords = uniqueKeywords(keywords, query);
   const additions = tagText.split(',').map(value => value.trim().replace(/^"(.*)"$/, '$1'));
   // Saving includes the current input even if the user skips Add keyword.
   const aliases = uniqueKeywords([...savedKeywords, ...additions], query);
   const tagError = aliases.length > MAX_ALIASES ? 'Use up to ' + MAX_ALIASES + ' keywords.'
-    : aliases.some(tag => tag.length > MAX_NAME_LENGTH || tag.startsWith('#') || !/[\p{L}\p{N}]/u.test(tag))
+    : aliases.some(tag => !validSearchPhrase(tag))
       ? 'Use letters or numbers in each keyword, up to ' + MAX_NAME_LENGTH + ' characters. Leave out the leading #.' : '';
   function addKeywords() {
     if (tagError || busy || assisting || aliases.length === savedKeywords.length) return;
     setKeywords(aliases);
+    setDraftNotice('');
     setTagText('');
     document.getElementById('search-tags')?.focus();
   }
 
   useEffect(() => {
-    if (editing || !query || link) {
+    if (editing || !query || invalidPhrase || link) {
       setAvailability(undefined);
       return;
     }
@@ -159,10 +174,12 @@ export function Editor({ editing = false, admin, examplePhotos }: {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [editing, query, link]);
+  }, [editing, query, invalidPhrase, link]);
 
   useEffect(() => {
     if (!editing) {
+      try { setSavedDraft(readDraft()?.name); }
+      catch { setDraftNotice('Could not read the saved draft in this browser.'); }
       const params = new URLSearchParams(location.search);
       setName(firstName(params).slice(0, MAX_NAME_LENGTH));
       setMode(creationMode(params.get('mode') ?? 'manual'));
@@ -213,12 +230,20 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     setImportError('');
     try {
       const photos = await Promise.all(sources.map(async src => {
-        const response = await fetch(src, { signal });
+        const timeout = AbortSignal.timeout(15000);
+        const response = await fetch(src, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
         if (!response.ok) throw new Error();
         return photoBase64(await response.blob());
       }));
       if (signal?.aborted) return;
       setGallery(photos);
+      setSuggestions([]);
+      setLinkedSources([]);
+      setSource('');
+      setKeywords([]);
+      setTagText('');
+      setDraftNotice('');
+      hiddenPanel.current = undefined;
       setDraftOrigin(undefined);
       autoThumbnails.current = false;
       setName(sampleName);
@@ -248,12 +273,14 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     const results = [...profile.results];
     const target = index + direction;
     [results[index], results[target]] = [results[target], results[index]];
+    setDraftNotice('');
     setProfile({ ...profile, results });
     setFilter('');
     setActive(target);
   }
 
   function setPanel<K extends keyof Panel>(key: K, value: Panel[K]) {
+    setDraftNotice('');
     setProfile((current) => ({ ...current, panel: { ...(current.panel ?? emptyPanel), [key]: value } }));
   }
 
@@ -261,6 +288,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     if (autoThumbnails.current && next.length > gallery.length) {
       setProfile(current => ({ ...current, results: suggestedThumbnails(current.results, next.length) }));
     }
+    setDraftNotice('');
     setGallery(next);
     setError('');
     setMessage('');
@@ -271,11 +299,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     const order = gallery.map((_, i) => i).filter(i => i !== index);
     if (makeMain) order.unshift(index);
     changePhotos(order.map(i => gallery[i]));
-    setProfile(current => ({ ...current, results: current.results.map(result => {
-      if (result.thumbnail === undefined) return result;
-      const thumbnail = order.indexOf(result.thumbnail);
-      return { ...result, thumbnail: thumbnail < 0 ? undefined : thumbnail };
-    }) }));
+    setProfile(current => ({ ...current, results: remapPhotos(current.results, order) }));
   }
 
   async function choosePhotos(files: File[]) {
@@ -297,7 +321,8 @@ export function Editor({ editing = false, admin, examplePhotos }: {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!manual || busy || processing) return;
+    if (!manual || busy || processing || assisting) return;
+    if (review && (event.nativeEvent as SubmitEvent).submitter === null) return;
     if (!review && (taken || tagError || !profile.results.length)) {
       const target = taken || tagError ? 'identity' : 'results';
       setSection(target);
@@ -306,8 +331,18 @@ export function Editor({ editing = false, admin, examplePhotos }: {
       return;
     }
     if (!review) {
+      for (const field of event.currentTarget.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        'input:not([type=file],[type=checkbox],[type=search]), textarea')) {
+        const text = field.value.trim();
+        const invalidText = /[\p{Cc}\p{Cf}\p{Cs}]/u.test(field instanceof HTMLTextAreaElement ? text.replace(/[\r\n]/g, '') : text);
+        field.setCustomValidity(field.required && !text ? 'Enter some text.' :
+          field.value && !text ? 'Enter text or clear this field.' :
+          invalidText ? 'Remove invisible control characters.' : '');
+      }
+      const nameInput = event.currentTarget.querySelector<HTMLInputElement>('#profile-name');
+      nameInput?.setCustomValidity(invalidPhrase ? 'Use letters or numbers, without a leading # or invisible characters.' : '');
       for (const input of event.currentTarget.querySelectorAll<HTMLInputElement>('input[id^="url-"]')) {
-        input.setCustomValidity(DISPLAY_URL_PATTERN.test(input.value.trim()) ? '' : 'Enter a domain or web address.');
+        if (!validDisplayUrl(input.value.trim())) input.setCustomValidity('Enter a valid domain or web address.');
       }
       validateSocialLinks(event.currentTarget);
       const invalid = event.currentTarget.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:invalid, textarea:invalid');
@@ -330,8 +365,13 @@ export function Editor({ editing = false, admin, examplePhotos }: {
         });
         return;
       }
+      if (oversized) {
+        event.currentTarget.querySelector('[role=alert]')?.scrollIntoView({ block: 'center' });
+        return;
+      }
       if (!query || taken || processing || !profile.results.length) return;
       setError('');
+      setImportError('');
       const submitter = (event.nativeEvent as SubmitEvent).submitter;
       if (!editing || submitter?.getAttribute('value') !== 'save') {
         setReview(true);
@@ -386,9 +426,9 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     : 'data:image/webp;base64,' + item);
 
   const title = link ? 'Profile published' : review ? 'Review profile' : editing ? 'Edit profile' : mode === 'import' ? 'Import JSON' : 'Create a profile';
-  const status = query && !editing ? (checkedName === query && availability ? availability : 'checking') : undefined;
+  const status = query && !invalidPhrase && !editing ? (checkedName === query && availability ? availability : 'checking') : undefined;
   const taken = status === 'published' || status === 'unavailable';
-  const canSave = profile.results.length > 0 && !!query && !busy && !processing && !taken && !tagError && status !== 'checking' && !link && (editing || !!challenge);
+  const canSave = profile.results.length > 0 && !!query && !invalidPhrase && !oversized && !assisting && !busy && !processing && !taken && !tagError && status !== 'checking' && !link && (editing || !!challenge);
   const publicUrl = profilePath(edit?.name ?? name);
   const availabilityText = {
     checking: 'Checking availability…',
@@ -399,21 +439,86 @@ export function Editor({ editing = false, admin, examplePhotos }: {
   };
 
   async function importFile(file: File) {
+    if (!loaded || busy || processing || assisting) return;
     setImportError('');
     setAssisting(true);
     try {
-      if (file.size > 32 * 1024) throw new Error('Choose a profile JSON file under 32 KB.');
+      if (file.size > 32 * 1024) throw new Error('Choose a profile JSON file up to 32 KB.');
       const draft = await write<DraftPreview>('/api/profile-draft', { import: await file.text() });
       applyDraft(draft, 'import');
     } catch (failure) {
       setImportError((failure as Error).message);
+      window.scrollTo(0, 0);
     } finally {
       setAssisting(false);
     }
   }
 
+  function saveDraft() {
+    if (editing || busy || processing || assisting) return;
+    try {
+      let previous;
+      try { previous = readDraft(); }
+      catch {
+        if (!window.confirm('Cannot read the saved draft. Replace it with your current work?')) return;
+      }
+      if (previous && previous.version !== savedVersion.current &&
+          !window.confirm('Replace the saved draft for “' + (previous.name || 'Untitled') + '” in this browser?')) return;
+      const draft: BrowserDraft = {
+        version: crypto.randomUUID(), name, source, profile, keywords, tagText, mode, section,
+        gallery: gallery.filter(item => typeof item === 'string'), suggestions, linkedSources,
+        hiddenPanel: hiddenPanel.current, origin: draftOrigin, autoThumbnails: autoThumbnails.current,
+      };
+      localStorage.setItem(draftKey, JSON.stringify(draft));
+      savedVersion.current = draft.version;
+      setSavedDraft(name);
+      setDraftNotice('Draft saved in this browser.');
+    } catch {
+      setDraftNotice('Could not save the draft. Check browser storage and available space.');
+    }
+  }
+
+  function resumeDraft() {
+    try {
+      const draft = readDraft();
+      if (!draft) {
+        setSavedDraft(undefined);
+        setDraftNotice('The saved draft is no longer available.');
+        return;
+      }
+      if ((populated || hiddenPanel.current || suggestions.length || name || source || gallery.length || keywords.length || tagText) &&
+          !window.confirm('Replace your current work with the saved draft?')) return;
+      savedVersion.current = draft.version;
+      setMobilePreview(false);
+      setName(draft.name);
+      setSource(draft.source);
+      setProfile(draft.profile);
+      setGallery(draft.gallery);
+      setSuggestions(draft.suggestions);
+      setLinkedSources(draft.linkedSources);
+      setKeywords(draft.keywords);
+      setTagText(draft.tagText);
+      setDraftOrigin(draft.origin);
+      autoThumbnails.current = draft.autoThumbnails;
+      hiddenPanel.current = draft.hiddenPanel;
+      setSavedDraft(draft.name);
+      setSection(draft.section);
+      setMode(draft.mode);
+      setReview(false);
+      setActive(-1);
+      setFilter('');
+      setMessage('');
+      setError('');
+      setImportError('');
+      setDraftNotice('Draft restored.');
+      window.scrollTo(0, 0);
+    } catch {
+      setDraftNotice('Could not open the saved draft in this browser.');
+    }
+  }
+
   function exportFile() {
-    const json = JSON.stringify({ name, ...profile }, null, 2);
+    const json = profileText(name, profile);
     const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
     const anchor = document.createElement('a');
     anchor.href = url;
@@ -424,12 +529,25 @@ export function Editor({ editing = false, admin, examplePhotos }: {
 
   const matching = profile.results.map(result =>
     [result.title, result.displayUrl, result.snippet].some(text => text.toLowerCase().includes(filter.trim().toLowerCase())));
-  const populated = !!profile.panel || profile.results.some(result => result.title || result.snippet || result.displayUrl || result.date || result.category);
+  const populated = !!profile.panel || profile.results.some(hasResultContent);
   const panel = profile.panel;
   const facts = panel?.facts ?? [];
   const featuredCount = profile.results.filter(result => result.featured).length;
   function applyDraft(draft: DraftPreview, origin: 'ai' | 'import' = 'ai') {
-    if ((populated || gallery.length) && !window.confirm('Replace your current profile and photos with this draft?')) return false;
+    const importing = origin === 'import';
+    const replace = populated || hiddenPanel.current || gallery.length || suggestions.length ||
+      (importing && (name || source || keywords.length || tagText));
+    if (replace && !window.confirm(importing ? 'Replace the current profile, keywords, bio and photos with this file?' :
+      'Replace your current profile and photos with this draft?')) return false;
+    if (importing) {
+      setKeywords([]);
+      setTagText('');
+      setSource('');
+    }
+    setMessage('');
+    setDraftNotice('');
+    setImportError('');
+    setMobilePreview(false);
     setLinkedSources(draft.linkedSources ?? []);
     setSuggestions(draft.photos ?? []);
     const selected = draft.photos?.length === 1 ? [draft.photos[0].base64] : [];
@@ -452,8 +570,9 @@ export function Editor({ editing = false, admin, examplePhotos }: {
 
   function addResult(result: Result, expand = true) {
     const first = profile.results[0];
-    const blank = profile.results.length === 1 && !first.title && !first.displayUrl && !first.snippet && !first.date && !first.category;
+    const blank = profile.results.length === 1 && !hasResultContent(first);
     const results = blank && result.title ? [result] : [...profile.results, result];
+    setDraftNotice('');
     setProfile({ ...profile, results });
     setFilter('');
     if (!expand) setActive(-1);
@@ -465,6 +584,9 @@ export function Editor({ editing = false, admin, examplePhotos }: {
 
   function changeName(next: string) {
     setName(next);
+    if (hiddenPanel.current && normalizeName(hiddenPanel.current.title) === query) {
+      hiddenPanel.current = { ...hiddenPanel.current, title: next };
+    }
     if (profile.panel && normalizeName(profile.panel.title) === query) setPanel('title', next);
     // Keep untouched joke templates in sync without overwriting hand-written copy.
     if (!profile.results.some(item => item.displayUrl.startsWith('playground.example/'))) return;
@@ -479,9 +601,9 @@ export function Editor({ editing = false, admin, examplePhotos }: {
   const nameField = <div className="editor-field">
     <div className="editor-row">
       <label htmlFor="profile-name">Name or topic{!manual && ' (optional)'}</label>
-      <span id="availability" role="status">{editing ? (query !== normalizeName(edit?.name ?? '') && 'Original link stays active') : status && availabilityText[status]}</span>
+      <span id="availability" role="status">{editing ? (query !== normalizeName(edit?.name ?? '') && 'Original link stays active') : invalidPhrase ? 'Use letters or numbers without a leading # or invisible characters.' : status && availabilityText[status]}</span>
     </div>
-    <input id="profile-name" aria-describedby="availability" aria-invalid={taken} placeholder={manual ? 'What should people search for?' : 'Infer from link or bio'}
+    <input id="profile-name" aria-describedby="availability" aria-invalid={taken || invalidPhrase} placeholder={manual ? 'What should people search for?' : 'Infer from link or bio'}
       required={manual} pattern={/^(?!\s*#).*[\p{L}\p{N}].*$/u.source}
       disabled={assisting || busy} maxLength={MAX_NAME_LENGTH} value={name} onChange={event => changeName(event.target.value)} />
   </div>;
@@ -510,12 +632,14 @@ export function Editor({ editing = false, admin, examplePhotos }: {
         <button type="button" disabled={busy || assisting || !!tagText.trim()} aria-label={'Edit keyword ' + keyword}
           onClick={() => {
             setKeywords(savedKeywords.filter(item => item !== keyword));
+            setDraftNotice('');
             setTagText(keyword);
             document.getElementById('search-tags')?.focus();
           }}>{keyword}</button>
         <button type="button" disabled={busy || assisting}
         aria-label={'Remove keyword ' + keyword} onClick={() => {
           setKeywords(savedKeywords.filter(item => item !== keyword));
+          setDraftNotice('');
           setMessage('');
           setError('');
         }}><X size={13}/></button></span>)}
@@ -562,11 +686,13 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     toggle={({ result }) => {
       const existing = profile.results.find(item => item.displayUrl === result.displayUrl);
       if (existing) {
-        if ((existing.title !== result.title || existing.snippet !== result.snippet) &&
+        if ((existing.title !== result.title || existing.snippet !== result.snippet || existing.category || existing.date || existing.featured || existing.thumbnail !== undefined) &&
           !window.confirm('Remove this customized result?')) return;
+        setFilter('');
         setProfile({ ...profile, results: profile.results.filter(item => item !== existing) });
         setActive(-1);
       } else addResult(result, false);
+      setDraftNotice('');
       setMessage('');
       setError('');
     }} />;
@@ -575,12 +701,13 @@ export function Editor({ editing = false, admin, examplePhotos }: {
   function followResult(index: number) {
     const pane = livePane.current;
     if (!pane) return;
-    const card = pane.querySelectorAll<HTMLElement>('.result-card')[index];
+    const card = pane.querySelector<HTMLElement>('[data-result-index="' + index + '"]');
     pane.scrollTop = card ? card.offsetTop : 0;
   }
-  useEffect(() => { if (showLive) followResult(active); }, [active, showLive]);
+  useEffect(() => { if (showLive) followResult(section === 'results' ? active : -1); }, [active, section, showLive]);
 
   function editResult(index: number) {
+    setMobilePreview(false);
     setSection('results');
     setFilter('');
     setActive(index);
@@ -592,8 +719,10 @@ export function Editor({ editing = false, admin, examplePhotos }: {
   }
 
   function togglePanel(enabled: boolean) {
-    if (!enabled) hiddenPanel.current = panel;
-    setProfile({ ...profile, panel: enabled ? hiddenPanel.current ?? { ...emptyPanel, title: name.trim() } : undefined });
+    setDraftNotice('');
+    const restored = hiddenPanel.current ?? { ...emptyPanel, title: name.trim() };
+    hiddenPanel.current = enabled ? undefined : panel;
+    setProfile({ ...profile, panel: enabled ? restored : undefined });
   }
 
   function switchSection(id: ProfileSection) {
@@ -660,40 +789,40 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     },
   ].filter(item => !!item);
 
-  const panelExtras = panel && <>
-    {!!panel.socialLinks?.length && <ProfileLinks profile={profile} />}
-    {!!panel.questions?.length && <QuestionList questions={panel.questions} />}
-    {!!panel.relatedSearches?.length && <RelatedSearches name={name} panel={panel} />}
-  </>;
   const displayName = panel?.title && normalizeName(panel.title) === query ? panel.title : name;
   return <ProfileDashboard mode={mode} editing={editing}
-    published={!!link} review={review} disabled={busy || assisting || processing} importFile={importFile}
-    select={next => { setMode(next); setSection('identity'); setReview(false); setImportError(''); setError(''); }}>
+    published={!!link} review={review} disabled={!loaded || busy || assisting || processing} importFile={importFile}
+    select={next => { setMode(next); setReview(false); setImportError(''); setError(''); }}>
       <div className="desk-intro">
         {admin && <button className="outline-action" type="button" disabled={busy || processing} onClick={admin.back}>
           <ArrowLeft size={15}/>Profiles</button>}
         <h1 ref={heading} tabIndex={-1}>{editing && edit && !review && !link ? displayName : title}</h1>
+        {!editing && loaded && !link && <div className="draft-controls">
+          {savedDraft !== undefined && <button type="button" className="outline-action" onClick={resumeDraft}
+            disabled={busy || processing || assisting} title={savedDraft || 'Untitled'}>Resume draft</button>}
+          {mode !== 'import' && <button type="button" className="solid" onClick={saveDraft}
+            disabled={busy || processing || assisting}><Save size={16}/>Save draft</button>}
+        </div>}
         {populated && query && <button className="outline-action" type="button" onClick={exportFile}
           title="Download profile text without photos, keywords or private link"><Download size={15}/>Export JSON</button>}
+        {draftNotice && !link && <span className="draft-notice" role="status">{draftNotice}</span>}
       </div>
-      {showLive && <aside className={'live-preview' + (mobilePreview ? ' preview-open' : '')} aria-label="Live preview">
+      {showLive && <aside className={'live-preview' + (mobilePreview ? ' preview-open' : '')} aria-label="Live preview" inert={busy || processing || assisting}>
         <button type="button" className="toggle-preview" aria-expanded={mobilePreview}
-          onClick={() => { setMobilePreview(!mobilePreview); requestAnimationFrame(() => followResult(active)); }}>
+          onClick={() => { setMobilePreview(!mobilePreview); requestAnimationFrame(() => followResult(section === 'results' ? active : -1)); }}>
           <Eye size={16}/>{mobilePreview ? 'Hide live preview' : 'Live preview'}
         </button>
         <div className="editor-row"><h2>Live preview</h2><span>{name.trim()}</span></div>
         <div ref={livePane} className="live-body" tabIndex={0} aria-label="Preview of search results">
-          <KnowledgePanel panel={panel} photo={pictures[0]} extraPhotos={pictures.slice(1)} />
-          {populated ? <ResultCards pictures={pictures} results={profile.results} query={query} onEdit={editResult} /> :
+          {populated || pictures.length ? <ProfileResults preview profile={profile} name={name.trim()} pictures={pictures} onEdit={editResult} /> :
             <p>Enter a result to see how it will appear in search.</p>}
-          {panelExtras}
         </div>
       </aside>}
       {importError && <p role="alert">{importError}</p>}
       {!loaded ? <p role="status">Loading…</p> : link ? <section className="published-profile">
         <p>Your results are online. {gallery.length > 0 && 'Your photos are public.'}</p>
         <div className="editor-actions">
-          <a className="solid" href={publicUrl}>Open search page <ArrowRight size={16}/></a>
+          <a className="solid" href={publicUrl} target="_blank" rel="noopener noreferrer">Open search page <ArrowRight size={16}/></a>
           <button onClick={async () => setMessage(await copyText(location.origin + publicUrl))}><Copy size={16}/>Copy search link</button>
         </div>
         <h2>Private edit link</h2>
@@ -721,10 +850,16 @@ export function Editor({ editing = false, admin, examplePhotos }: {
         const row = field.closest<HTMLElement>('.result-record');
         if (row) followResult(Number(row.dataset.index));
         else if (field.closest('#identity, #photo, #panel')) followResult(-1);
-      }} inert={busy || processing} aria-busy={busy || processing} onSubmit={save} onChange={() => {
+      }} onKeyDown={event => {
+        if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.target instanceof HTMLInputElement &&
+            ((review && event.target.type === 'text') || event.target.type === 'search')) event.preventDefault();
+      }} inert={busy || processing || assisting} aria-busy={busy || processing || assisting} onSubmit={save} onChange={() => {
         setMessage('');
+        setDraftNotice('');
+        setImportError('');
         setError('');
       }}>
+        {oversized && <p role="alert">Profile exceeds 12 KiB. Shorten the text or remove results before publishing.</p>}
         {review ? <section className="profile-review">
           {generated ? nameField : <div className="review-query"><Search size={18}/>{name.trim()}</div>}
           {tagsField}
@@ -746,11 +881,10 @@ export function Editor({ editing = false, admin, examplePhotos }: {
             {playfulMenu}
             {!profile.results.length && <p role="alert">Add at least one search result.</p>}
           </>}
-          <KnowledgePanel panel={panel} photo={generated ? undefined : pictures[0]} extraPhotos={generated ? [] : pictures.slice(1)} photoLabel="Profile photo preview" />
           {!generated && (gallery.length > 0 || (publishPhoto && !removal)) && <p>Photos will be public when you {editing ? 'save' : 'publish'}.</p>}
-          <ResultCards pictures={pictures} results={profile.results} query={query} />
-          {panelExtras}
+          <ProfileResults preview profile={profile} pictures={pictures} name={name.trim()} />
           {!editing && <Challenge key={attempt} action="create" onToken={setChallenge} />}
+          {status === 'checking' && !generated && <p role="status">Checking availability…</p>}
           {taken && <p role="alert">{availabilityText[status]}</p>}
           {error && <p role="alert">{error}</p>}
           <div className="editor-actions">
@@ -775,9 +909,9 @@ export function Editor({ editing = false, admin, examplePhotos }: {
             }}/>
             <p role="status">{assisting ? 'Reading draft…' : 'JSON file, up to 32 KB'}</p>
           </section>}
-          {!editing && mode !== 'import' && <ProfileAssistant mode={mode} name={name} onApply={applyDraft} onBusy={setAssisting} taken={taken || !!tagError}/>}
+          {!editing && mode === 'ai' && <ProfileAssistant name={name} source={source} setSource={setSource} onApply={applyDraft} onBusy={setAssisting} taken={taken || !!tagError || invalidPhrase || status === 'checking'}/>}
           {mode === 'ai' && populated && <button className="resume-draft" type="button" disabled={assisting}
-            onClick={() => { setMode('manual'); setError(''); }}>
+            onClick={() => { setMode('manual'); setError(''); setImportError(''); }}>
             <ArrowLeft size={16}/>Return to your draft
           </button>}
           {manual && <>
@@ -791,7 +925,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
                   <span>Start with Googule AI<small>Recommended for better results</small></span>
                   <ArrowRight size={16}/>
                 </button>}
-              {examplePhotos && !populated && !query && !gallery.length && !aliases.length &&
+              {examplePhotos && !populated && !query && !gallery.length && !aliases.length && !source && !hiddenPanel.current && !suggestions.length &&
                 <button type="button" className="example-profile" disabled={processing} onClick={() => loadExample(examplePhotos)}>
                   <img src={examplePhotos[0]} alt="" />
                   <span>Try the Maple Quill example<small>Start with four photos, stories and facts</small></span>
@@ -804,13 +938,15 @@ export function Editor({ editing = false, admin, examplePhotos }: {
                   <h2>Search results <small>{profile.results.length} / {MAX_RESULTS}</small></h2>
                   {profile.results.length > 1 && <label className="result-filter"><Search size={15}/>
                     <input type="search" placeholder="Filter by title, site or snippet" aria-label="Filter search results"
-                      value={filter} onChange={event => { setFilter(event.target.value); setActive(-1); }}/></label>}
+                      value={filter} onKeyDown={event => {
+                        if (event.key === 'Escape') setFilter('');
+                      }} onChange={event => { setFilter(event.target.value); setActive(-1); }}/></label>}
                   <button className="solid" type="button" disabled={profile.results.length >= MAX_RESULTS}
                     onClick={() => addResult({ ...emptyResult })}><Plus size={16}/>Add result</button>
                 </div>
                 {profile.results.length > 0 && <>
                   <div className="record-columns" aria-hidden="true"><span>Title</span><span>Source</span><span>Category</span><span>Actions</span></div>
-                  {!matching.some(Boolean) && <p role="status">No matching results. <button type="button" onClick={() => setFilter('')}>Clear filter</button></p>}
+                  {!matching.some(Boolean) && active < 0 && <p role="status">No matching results. <button type="button" onClick={() => setFilter('')}>Clear filter</button></p>}
                 </>}
                 {profile.results.map((result, index) => <div className="result-record" key={index} data-index={index}
                   hidden={profile.results.length > 1 && !matching[index] && index !== active}>
@@ -842,7 +978,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
                           <option value="">General</option>
                           {Object.entries(RESULT_CATEGORIES).map(([category, label]) => <option key={category} value={category}>{label}</option>)}
                       </select></label>
-                      <label>Date (optional)<input type="date" value={result.date ?? ''} onChange={event => setResult(index, 'date', event.target.value)} /></label>
+                      <label>Date (optional)<input type="date" max="9999-12-31" value={result.date ?? ''} onChange={event => setResult(index, 'date', event.target.value)} /></label>
                     </div>
                     <div className="editor-pair extra-fields">
                       <label>Thumbnail
@@ -865,6 +1001,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
                     <button type="button" aria-label="Move result up" disabled={index === 0} onClick={() => moveResult(index, -1)}><ArrowUp size={16}/></button>
                     <button type="button" aria-label="Move result down" disabled={index === profile.results.length - 1} onClick={() => moveResult(index, 1)}><ArrowDown size={16}/></button>
                     <button type="button" aria-label="Remove result" onClick={() => {
+                      setDraftNotice('');
                       setProfile({ ...profile, results: profile.results.filter((_, i) => i !== index) });
                       setActive(-1);
                       setFilter('');

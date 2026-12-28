@@ -6,14 +6,14 @@ import type { DraftPreview } from '../../../packages/shared/profile-draft';
 import { write } from './api';
 import { Challenge } from './challenge';
 
-export function ProfileAssistant({ mode, name, onApply, onBusy, taken }: {
-  mode: 'manual' | 'ai';
+export function ProfileAssistant({ name, source, setSource, onApply, onBusy, taken }: {
   name: string;
+  source: string;
+  setSource: (value: string) => void;
   onApply: (draft: DraftPreview) => boolean;
   onBusy: (busy: boolean) => void;
   taken: boolean;
 }) {
-  const [source, setSource] = useState('');
   const [challenge, setChallenge] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -36,7 +36,6 @@ export function ProfileAssistant({ mode, name, onApply, onBusy, taken }: {
     }
   }
 
-  if (mode === 'manual') return null;
   return <section className="editor-fields">
       <label htmlFor="draft-source">Portfolio link or bio</label>
       <textarea id="draft-source" rows={4} maxLength={6000} value={source} disabled={busy}
