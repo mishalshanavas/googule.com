@@ -9,7 +9,7 @@ import { SearchInputTools } from './search-input-tools';
 
 export function Brand({ size = 'header' }: { size?: 'home' | 'header' }) {
   return <a className={'wordmark wordmark-' + size} href="/" aria-label="Googule home">
-    <span aria-hidden="true">Goog<span className="brand-accent">u</span>le</span>
+    <span aria-hidden="true">G<span className="brand-coral">o</span><span className="brand-gold">o</span>g<span className="brand-accent">u</span>l<span className="brand-coral">e</span></span>
   </a>;
 }
 
@@ -57,7 +57,7 @@ export function SearchBox({ initial = '', home = false, inputId, onAsk, askOpen 
       <div className="search-field" inert={!!debate}>
         <button className="search-submit" aria-label="Search"><SearchIcon size={20} aria-hidden="true" /></button>
         <input ref={input} id={inputId} aria-label="Search" name="q" value={name} onChange={(event) => changeQuery(event.target.value)}
-          placeholder="Search Googule" maxLength={MAX_QUERY_LENGTH} required autoComplete="off" enterKeyHint="search" />
+          placeholder={home ? undefined : "Search Googule"} maxLength={MAX_QUERY_LENGTH} required autoComplete="off" enterKeyHint="search" />
         {name && <button type="button" className="clear-search" aria-label="Clear search" onClick={() => {
           changeQuery('');
           input.current?.focus();

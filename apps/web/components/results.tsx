@@ -1,5 +1,5 @@
-import { ChevronDown, Globe, Search } from 'lucide-react';
-import { useState } from 'react';
+import { ChevronDown, EllipsisVertical, Globe, Search, X } from 'lucide-react';
+import { useId, useState } from 'react';
 import { MAX_NAME_LENGTH, searchPath, type Panel, type PanelFact, type Profile, type Result } from '../../../packages/shared/profile';
 
 const referenceNames = new Map([
@@ -7,7 +7,13 @@ const referenceNames = new Map([
   ['en.wiktionary.org', 'Wiktionary'],
 ]);
 
-const demoSources = new Map([
+// Local copies keep profile views private. Never fetch arbitrary user-entered domains.
+const sites = new Map([
+  ['mishalshanavas.in', { name: 'Mishal Shanavas', favicon: '/source-favicons/mishalshanavas.ico' }],
+  ['github.com', { name: 'GitHub', favicon: '/source-favicons/github.ico' }],
+  ['linkedin.com', { name: 'LinkedIn', favicon: '/source-favicons/linkedin.ico' }],
+  ['aur.archlinux.org', { name: 'Arch User Repository', favicon: '/source-favicons/archlinux.png' }],
+  ['sahrdaya.ac.in', { name: 'Sahrdaya College', favicon: '/source-favicons/sahrdaya.ico' }],
   ['cloud-atlas.example', { name: 'Cloud Atlas', favicon: '/source-favicons/cloud-atlas.png' }],
   ['field-notes.example', { name: 'Field Notes', favicon: '/source-favicons/field-notes.png' }],
   ['teacup-greenhouse.example', { name: 'Teacup Greenhouse', favicon: '/source-favicons/teacup-greenhouse.png' }],
@@ -15,15 +21,27 @@ const demoSources = new Map([
   ['matchbox-library.example', { name: 'Matchbox Library', favicon: '/source-favicons/matchbox-library.png' }],
 ]);
 
-function ResultSource({ displayUrl, favicon }: { displayUrl: string; favicon?: string }) {
+const resultDate = new Intl.DateTimeFormat('en-US', {
+  month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+});
+
+export function resultSite(address: string) {
+  const host = address.trim().replace(/^https?:\/\//i, '').split(/[/?#]/)[0]
+    .toLowerCase().replace(/^www\./, '').replace(/:\d+$/, '').replace(/\.$/, '');
+  return sites.get(/^[a-z]{2}\.linkedin\.com$/.test(host) ? 'linkedin.com' : host);
+}
+
+function ResultSource({ displayUrl, favicon, url }: Pick<Result, 'displayUrl' | 'favicon' | 'url'>) {
+  const aboutId = useId();
   const [failedIcon, setFailedIcon] = useState<string>();
   const parts = displayUrl.trim().replace(/^https?:\/\//i, '').split(/[/?#]/);
   const site = parts[0].toLowerCase().replace(/^www\./, '').replace(/:\d+$/, '').replace(/\.$/, '');
-  const source = demoSources.get(site);
+  const source = resultSite(displayUrl);
   const reference = referenceNames.get(site);
   const path = parts.filter(Boolean).map((part, index) =>
     reference && index > 0 ? part.replaceAll('_', ' ') : part);
-  const icon = source?.favicon ?? favicon;
+  const icon = source?.favicon ?? favicon ?? (url?.startsWith('https:') ? new URL('/favicon.ico', url).href : undefined);
+  const label = source?.name ?? reference ?? site;
   const hue = Array.from(site).reduce((value, letter) => (value * 31 + (letter.codePointAt(0) ?? 0)) % 360, 0);
   const monogram = reference ? reference[0] : Array.from(site.split('.')[0].replace(/[^\p{L}\p{N}]/gu, '').toUpperCase()).slice(0, 2).join('');
 
@@ -31,13 +49,24 @@ function ResultSource({ displayUrl, favicon }: { displayUrl: string; favicon?: s
     <span className="source-mark" aria-hidden="true"
       style={source ? undefined : { backgroundColor: `hsl(${hue} 38% 93%)`, color: `hsl(${hue} 40% 27%)` }}>
       {icon && failedIcon !== icon
-        ? <img src={icon} alt="" width={28} height={28} referrerPolicy="no-referrer" onError={() => setFailedIcon(icon)} />
+        ? <img src={icon} alt="" loading="lazy" width={28} height={28} referrerPolicy="no-referrer" onError={() => setFailedIcon(icon)} />
         : monogram || <Globe size={14} />}
     </span>
     <span className="source-text">
-      <span className="source-name">{source?.name ?? reference ?? parts[0]}</span>
+      <span className="source-name">{label || parts[0]}</span>
       <span className="display-url">{path.join(' › ')}</span>
     </span>
+    <button type="button" className="source-info" popoverTarget={aboutId} aria-label={'About this result from ' + label}>
+      <EllipsisVertical size={16} aria-hidden="true" />
+    </button>
+    <div id={aboutId} popover="auto" className="source-about" role="dialog" aria-label="About this result">
+      <button type="button" className="source-info" popoverTarget={aboutId} popoverTargetAction="hide" aria-label="Close">
+        <X size={20} aria-hidden="true" />
+      </button>
+      <h3>About this result</h3>
+      <p>{url ? 'This web result links to ' + site + '.' : 'This result is part of a Googule parody. The displayed address is illustrative.'}</p>
+      {url ? <a href={url} target="_blank" rel="noopener noreferrer">{url}</a> : <span>{displayUrl}</span>}
+    </div>
   </div>;
 }
 
@@ -51,12 +80,12 @@ export function ResultCards({ results, start = 0, query = '' }: { results: Resul
   const terms = new Set(query.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu));
   return <ol className="result-list" start={start + 1}>
     {results.map((result, index) => <li className="result-card" key={start + index}>
-      <ResultSource displayUrl={result.displayUrl} favicon={result.favicon} />
+      <ResultSource displayUrl={result.displayUrl} favicon={result.favicon} url={result.url} />
       <h3 className="result-title">{result.url
         ? <a href={result.url} target="_blank" rel="noopener noreferrer">{result.title}</a>
         : <span>{result.title}</span>}</h3>
       {(result.date || result.snippet.trim() !== result.title.trim()) && <p className="result-snippet">
-        {result.date && <><time dateTime={result.date}>{result.date}</time> — </>}
+        {result.date && Number.isFinite(Date.parse(result.date)) && <><time dateTime={result.date}>{resultDate.format(new Date(result.date))}</time> — </>}
         {highlightTerms(result.snippet, terms)}
       </p>}
     </li>)}
@@ -98,6 +127,9 @@ export function KnowledgePanel({ panel, photo, photoLabel, inSearch = false }: {
 
 function factQuestion(title: string, fact: PanelFact) {
   switch (fact.label) {
+    case 'Location': return 'Where is ' + title + ' based?';
+    case 'Focus': return 'What does ' + title + ' specialize in?';
+    case 'Projects': return 'What has ' + title + ' built?';
     case 'Born': return 'When was ' + title + ' born?';
     case 'Died': return 'When did ' + title + ' die?';
     case 'Occupation': return 'What work is ' + title + ' known for?';

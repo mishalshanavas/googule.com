@@ -77,7 +77,7 @@ export async function resolveSearch(store: Store, query: string, discover = true
   const quoted = /^"([^"]+)"$/u.exec(query);
   if (quoted) {
     const phrase = quoted[1].trim();
-    if (phrase) return resolveSearch(store, phrase, discover);
+    if (phrase && !phrase.startsWith('#')) return resolveSearch(store, phrase, discover);
   }
   const key = phraseKey(query);
   if (!key) return { name: query, row: exact };
@@ -93,6 +93,8 @@ export async function resolveSearch(store: Store, query: string, discover = true
 }
 
 export class MemoryStore implements Store {
+  constructor(private readonly now: () => number = Date.now) {}
+
   private readonly entries = new Map<string, DebateEntry>();
   async debateEntries(now: number) {
     return [...this.entries.values()].filter(entry => entry.expiresAt > now);
@@ -184,7 +186,7 @@ export class MemoryStore implements Store {
   }
 
   async rate(key: string, expires: number, limit: number) {
-    const now = Date.now() / 1000;
+    const now = this.now() / 1000;
     for (const [id, rate] of this.rates) if (rate.expires <= now) this.rates.delete(id);
     const count = this.rates.get(key)?.count ?? 0;
     if (count >= limit) return false;

@@ -51,7 +51,7 @@ export interface Profile {
 }
 
 export type Lookup =
-  | { status: 'published'; profile: Profile; hasPhoto: boolean }
+  | { status: 'published'; profile: Profile; hasPhoto: boolean; canonicalName?: string }
   | { status: 'missing' | 'unavailable' };
 
 export interface EditProfile {
@@ -132,5 +132,7 @@ export function searchSubmissionPath(query: string) {
 
 // Leave room for a 1 MB base64 photo alongside the standard profile payload.
 export function requestLimit(path: string) {
+  // Draft text may use four UTF-8 bytes per character, or contain escaped JSON.
+  if (path === '/api/profile-draft') return 32 * 1024;
   return /^\/api\/(?:agent\/profiles|profile(?:\/[a-f0-9-]{36})?)$/.test(path) ? 1_350_000 : 16 * 1024;
 }

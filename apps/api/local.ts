@@ -38,8 +38,8 @@ await web.prepare();
 const nextHandler = web.getRequestHandler();
 
 createServer(async (req, res) => {
-  const url = new URL(req.url ?? '/', 'http://' + host + ':' + port);
   try {
+    const url = new URL(req.url ?? '/', 'http://' + host + ':' + port);
     res.setHeader('Referrer-Policy', 'no-referrer');
     if (url.pathname.startsWith('/api/')) {
       const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
@@ -54,8 +54,7 @@ createServer(async (req, res) => {
       return;
     }
     if (/^\/edit\/[0-9a-f-]+\/?$/i.test(url.pathname)) {
-      await web.render(req, res, '/edit', {});
-      return;
+      req.url = '/edit';
     }
     await nextHandler(req, res);
   } catch {

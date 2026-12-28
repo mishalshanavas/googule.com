@@ -13,7 +13,9 @@
     "build": "npm run build --workspace apps/web && esbuild apps/api/amplify.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.js",
     "build:amplify": "adapter-nodejs build",
     "check": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "verify": "npm run validate && npm run build:amplify && bash scripts/smoke-package.sh",
+    "validate": "node scripts/validate.mjs"
   },
   "type": "module",
   "dependencies": {

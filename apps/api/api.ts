@@ -7,8 +7,10 @@ import { blockedName, blockedText } from '../../packages/shared/moderation';
 import { FOOTER } from '../../packages/shared/copy';
 import { agentGrant, verifyAgentGrant, EDIT_HEADER, createToken, tokenHash, verifyToken, viewerKey, type Action, type VerifyChallenge } from './auth';
 import { inlinePhoto, sanitizePhoto, type Photos, type MemoryPhotos } from './photos';
-import { resolveSearch, type DebateRecord, type NameRecord, type SavedProfile, type Store } from './store';
+import { resolveSearch, type DebateEntry, type DebateRecord, type NameRecord, type SavedProfile, type Store } from './store';
 import { ApiError, nameInput, profileInput, record, searchAliases, uploadId, writeName } from './validation';
+import { debateMatcher } from './debate-matcher';
+import { discoverProfile } from './profile-match';
 import { colorQuestion, colorTopic } from './color-question';
 import { searchWeb } from './web-search';
 import { openAIDebates, validateArgument, type DebateAI } from './debate-ai';
@@ -121,10 +123,10 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
       throw new ApiError(400, 'Complete verification and retry.');
     }
     await verify(body.challenge, ip!, action);
-    const hour = Math.floor(Date.now() / 3_600_000);
+    const hour = Math.floor(now() / 3_600_000);
     const end = (hour + 1) * 3600;
     if (!await store.rate(action + ':' + hour + ':' + key, end, limits[action])) {
-      throw new ApiError(429, 'You reached the hourly limit for this action. Try again after the reset.', Math.max(1, end - Math.floor(Date.now() / 1000)));
+      throw new ApiError(429, 'You reached the hourly limit for this action. Try again after the reset.', Math.max(1, end - Math.floor(now() / 1000)));
     }
     return key;
   }
@@ -233,12 +235,10 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
     return match[2] + ' ' + match[1] + ' ' + match[3];
   }
 
-  async function matchDebate(query: string, ip?: string) {
-    const entries = (await store.debateEntries(now())).sort((a, b) => b.expiresAt - a.expiresAt);
+  const classify = debateMatcher(debateAI, now);
+
+  async function matchDebate(entries: DebateEntry[], query: string, ip?: string) {
     if (!entries.length) return;
-    const form = questionForm(query);
-    const exact = entries.find(entry => questionForm(entry.topic) === form);
-    if (exact) return activeDebate(exact.id, await currentRow(exact.id));
     try {
       let id: string | undefined;
       let relation: Awaited<ReturnType<DebateAI['matches']>> | undefined;
@@ -253,21 +253,9 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         const viewer = viewerKey(ip, ipSecret);
         const hour = Math.floor(now() / 3_600_000);
         if (!await store.rate('stance-match:' + hour + ':' + viewer, (hour + 1) * 3600, 60)) return;
-        if (debateAI.select && entries.length > 1) {
-          const words = new Set(query.match(/[\p{L}\p{N}]+/gu));
-          const ranked = entries.map(entry => ({ entry, score:
-            (entry.topic.match(/[\p{L}\p{N}]+/gu) ?? []).filter(word => words.has(word)).length,
-          })).sort((a, b) => b.score - a.score).slice(0, 40);
-          const choice = await debateAI.select(ranked.map(item => item.entry.topic), query);
-          if (!choice) return;
-          id = ranked[choice.index]?.entry.id;
-          relation = choice.relation;
-        } else {
-          for (const entry of entries) {
-            relation = await debateAI.matches(entry.topic, query);
-            if (relation) { id = entry.id; break; }
-          }
-        }
+        const match = await classify(entries, query);
+        if (!match) return;
+        ({ id, relation } = match);
       }
       if (!id || !relation) return;
       const saved = activeDebate(id, await currentRow(id));
@@ -284,14 +272,14 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
   async function attach(name: string, id: unknown) {
     const body = await photos.staged(name, uploadId(id));
     if (!body) throw new ApiError(422, 'The photo upload is missing or invalid. Upload it again.');
-    return { state: 'pending' as const, key: await photos.save(await sanitizePhoto(body)) };
+    return { state: 'approved' as const, key: await photos.save(await sanitizePhoto(body)) };
   }
 
   async function profilePhoto(name: string, body: Record<string, unknown>) {
     if (body.photoBase64 === undefined) return body.uploadId === undefined ? undefined : attach(name, body.uploadId);
     if (body.uploadId !== undefined) throw new ApiError(400, 'Choose one photo.');
     const key = await photos.save(await inlinePhoto(body.photoBase64));
-    return { key, state: 'pending' as const };
+    return { key, state: 'approved' as const };
   }
 
   async function cleanup(key: string | undefined) {
@@ -337,26 +325,48 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
           if (path === '/api/preview' && error instanceof ApiError) return preview(origin);
           throw error;
         }
-        const match = blockedName(name) ? { name, row: undefined } : await resolveSearch(store, name,
-          !(path === '/api/profile' && url.searchParams.get('check') === '1'));
+        const reserved = blockedName(name);
+        const general = path === '/api/search' && !profileOnly && !reserved;
+        const check = path === '/api/profile' && url.searchParams.get('check') === '1';
+        // Resolve visibility before doing any fuzzy or paid work. An exact debate
+        // can override a profile, but a classifier guess cannot.
+        const [direct, entries] = await Promise.all([
+          reserved ? { name, row: undefined } : resolveSearch(store, name, !general && !check),
+          general ? store.debateEntries(now()) : [],
+        ]);
+        let match = direct;
+        if (general && !direct.row?.hidden && !blockedName(direct.name)) {
+          entries.sort((a, b) => b.expiresAt - a.expiresAt);
+          const form = questionForm(name);
+          const exact = entries.find(entry => questionForm(entry.topic) === form);
+          if (exact) {
+            const debate = activeDebate(exact.id, await currentRow(exact.id));
+            if (debate) return json({ status: 'debate', debate });
+          }
+          if (!direct.row?.entry) match = await discoverProfile(store, name) ?? direct;
+          if (!match.row?.entry) {
+            const debate = await matchDebate(entries, name, verifiedIp);
+            if (debate) return json({ status: 'debate', debate });
+          }
+        }
         const { row } = match;
         const lookup = publicView(match.name, row);
-        if (path === '/api/preview') return preview(origin, name, lookup);
-        if (path === '/api/search' && !profileOnly && lookup.status !== 'unavailable') {
-          const debate = await matchDebate(name, verifiedIp);
-          if (debate) return json({ status: 'debate', debate });
-        }
+        if (path === '/api/preview') return preview(origin, match.name, lookup);
         // The editor only needs the current status. Avoid sending someone else's results.
-        if (path === '/api/profile' && url.searchParams.get('check') === '1') {
+        if (check) {
           return json({ status: lookup.status });
         }
         // Search must reflect the latest committed edit, even for an already published query.
         if (path === '/api/search') {
           // Reserved names cannot host a parody profile, but can have ordinary web results.
-          const webOnly = blockedName(name) && !blockedText(name);
+          const webOnly = reserved && !blockedText(name);
           if (!profileOnly && (lookup.status === 'missing' || webOnly)) {
             const results = await webSearch(name, store);
             return json(results.length ? { status: 'web', results } : { status: 'missing' });
+          }
+          // Keep the original query in the search box, but target the matched record for actions.
+          if (lookup.status === 'published' && url.searchParams.get('canonical') === '1') {
+            return json({ ...lookup, canonicalName: match.name });
           }
           return json(lookup);
         }
@@ -443,7 +453,12 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         const photo = await profilePhoto(name, body);
         const next: SavedProfile = { ...entry, profile, aliases, revision: entry.revision + 1 };
         if (photo) next.photo = photo;
-        if (body.removePhoto === true && !photo) delete next.photo;
+        else if (body.removePhoto === true) delete next.photo;
+        // Previously pending uploads were promised privacy until review. Require
+        // the owner to opt in instead of exposing them on unrelated edits.
+        else if (body.publishPhoto === true && entry.photo?.state === 'pending') {
+          next.photo = { ...entry.photo, state: 'approved' };
+        }
         if (!await store.update(name, entry, next)) {
           await cleanup(photo?.key);
           throw new ApiError(409, 'This profile changed or a search tag is taken. Check your tags or reload the editor.');
@@ -474,10 +489,10 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
           if (typeof body.id !== 'string' || !ID_PATTERN.test(body.id)) throw new ApiError(400, 'Open the original edit link.');
           ({ name } = await authenticate(body.id, req));
           const key = viewerKey(verifiedIp, ipSecret);
-          const hour = Math.floor(Date.now() / 3_600_000);
+          const hour = Math.floor(now() / 3_600_000);
           const end = (hour + 1) * 3600;
           if (!await store.rate('upload:' + hour + ':' + key, end, limits.upload)) {
-            throw new ApiError(429, 'You reached the hourly upload limit.', Math.max(1, end - Math.floor(Date.now() / 1000)));
+            throw new ApiError(429, 'You reached the hourly upload limit.', Math.max(1, end - Math.floor(now() / 1000)));
           }
         } else {
           name = writeName(body.name);

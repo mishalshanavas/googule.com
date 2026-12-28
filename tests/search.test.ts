@@ -116,3 +116,33 @@ test('commands allow spaces around the colon and preserve the selected side', ()
   assert.deepEqual(debateCommand('set: no pineapple'), { side: 'no', topic: 'pineapple' });
   assert.equal(debateCommand('set : pineapples are spicy'), undefined);
 });
+
+test('result menus distinguish fictional addresses from web links and dates use UTC', () => {
+  const result = { title: 'Workshop', displayUrl: 'paper-studio.example/work', snippet: 'Bookbinding', date: '2026-11-08' };
+  const html = renderToStaticMarkup(createElement(ResultCards, {
+    results: [result, { ...result, url: 'https://paper-studio.example/work', date: 'invalid' }],
+  }));
+  assert.match(html, /About this result from paper-studio.example/);
+  assert.match(html, /The displayed address is illustrative/);
+  assert.match(html, /This web result links to paper-studio.example/);
+  assert.match(html, /<time dateTime="2026-11-08">Nov 8, 2026<\/time>/i);
+  assert.doesNotMatch(html, /Invalid Date/);
+});
+
+test('regional LinkedIn and GitHub search results display recognizable source names', () => {
+  const results = ['in.linkedin.com/in/mishalshanavas', 'github.com/mishalshanavas'].map(displayUrl =>
+    ({ displayUrl, url: 'https://' + displayUrl, title: 'Mishal Shanavas', snippet: 'Profile' }));
+  const html = renderToStaticMarkup(createElement(ResultCards, { results }));
+  assert.match(html, /class="source-name">LinkedIn</);
+  assert.match(html, /class="source-name">GitHub</);
+});
+
+test('profile results use local icons for known sites without fetching user-entered domains', () => {
+  const results = ['www.mishalshanavas.in/', 'github.com/mishalshanavas', 'in.linkedin.com/in/mishalshanavas', 'aur.archlinux.org/packages/networkmanager-git', 'sahrdaya.ac.in/authors', 'other.example/page'].map(displayUrl =>
+    ({ displayUrl, title: 'Example', snippet: 'Sample' }));
+  const html = renderToStaticMarkup(createElement(ResultCards, { results }));
+  for (const file of ['mishalshanavas.ico', 'github.ico', 'linkedin.ico', 'archlinux.png', 'sahrdaya.ico']) {
+    assert.ok(html.includes('src="/source-favicons/' + file + '"'));
+  }
+  assert.doesNotMatch(html, /src="https?:/);
+});

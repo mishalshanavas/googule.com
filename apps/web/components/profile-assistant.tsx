@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { ArrowRight, ChevronDown, Copy, LoaderCircle, Sparkles } from 'lucide-react';
+import { ChevronDown, Copy, LoaderCircle } from 'lucide-react';
 import { agentPrompt, playfulResults, type DraftPreview } from '../../../packages/shared/profile-draft';
 import { write } from './api';
 import { AgentPublisher } from './agent-publisher';
@@ -46,8 +46,8 @@ export function ProfileAssistant({ mode, name, aliases, onApply, onBusy, taken }
   if (mode === 'manual') return null;
   return <section className="editor-fields">
       <label htmlFor="draft-source">{agent ? 'Public links or bio (optional)' : 'Portfolio link or bio'}</label>
-      <textarea id="draft-source" rows={5} maxLength={6000} value={source} disabled={busy}
-        placeholder={agent ? 'Paste a portfolio link or describe your work and interests.' : 'Paste a link or tell us what makes you legendary…'}
+      <textarea id="draft-source" rows={4} maxLength={6000} value={source} disabled={busy}
+        placeholder={agent ? 'Paste a portfolio link or describe your work and interests.' : 'Paste your portfolio URL or describe your work…'}
         onChange={event => { setSource(event.target.value); setError(''); }} />
       {agent ? <>
         <details className="playful-results">
@@ -83,7 +83,7 @@ export function ProfileAssistant({ mode, name, aliases, onApply, onBusy, taken }
         <div className="editor-actions">
           <button type="button" className="solid" disabled={busy || !challenge || !source.trim() || taken} onClick={prepare}>
             {busy ? <><LoaderCircle className="draft-spinner" size={16}/>Creating profile…</> :
-              <><Sparkles size={16}/>Generate draft <ArrowRight size={16}/></>}
+              'Generate draft'}
           </button>
         </div>
       </>}

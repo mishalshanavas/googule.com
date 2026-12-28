@@ -1,4 +1,4 @@
-import { ChevronDown, Sparkles } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { RESULT_CATEGORIES, isResultCategory, profilePath, type Result, type ResultCategory } from '../../../packages/shared/profile';
 
@@ -25,7 +25,8 @@ export function searchViewPath(name: string, view: SearchView, newest: boolean) 
   return profilePath(name) + (view === 'all' ? '' : '&view=' + view) + (newest ? '&sort=newest' : '');
 }
 
-export function SearchNavigation({ name, view, newest, onAsk, askOpen }: {
+export function SearchNavigation({ name, view, newest, onAsk, askOpen, onNavigate }: {
+  onNavigate?: (url: URL) => void;
   name: string; view: SearchView; newest: boolean; onAsk?: () => void; askOpen?: boolean;
 }) {
   const track = useRef<HTMLDivElement>(null);
@@ -38,7 +39,7 @@ export function SearchNavigation({ name, view, newest, onAsk, askOpen }: {
       const visible = row.getBoundingClientRect();
       const tab = active.getBoundingClientRect();
       if (tab.left < visible.left) row.scrollLeft += Math.floor(tab.left - visible.left);
-      if (tab.right > visible.right) row.scrollLeft += Math.ceil(tab.right - visible.right);
+      if (tab.right > visible.right - 20) row.scrollLeft += Math.ceil(tab.right - visible.right + 20);
     }
     reveal();
     let current = true;
@@ -47,11 +48,19 @@ export function SearchNavigation({ name, view, newest, onAsk, askOpen }: {
   }, [name, view]);
 
   const tabs = [...mainViews, ...moreViews];
-  return <nav className="search-tabs" aria-label="Search sections">
+  return <nav className="search-tabs" aria-label="Search sections" onClick={event => {
+      if (!onNavigate || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
+          event.shiftKey || event.altKey || !(event.target instanceof Element)) return;
+      const link = event.target.closest('a');
+      if (!link) return;
+      event.preventDefault();
+      link.closest('details')?.removeAttribute('open');
+      onNavigate(new URL(link.href));
+    }}>
     <div className="search-tabs-track" ref={track}>
       {onAsk && <button type="button" className="search-tab ai-tab" aria-expanded={askOpen}
         aria-controls={askOpen ? 'profile-ask' : undefined} onClick={onAsk}>
-        <Sparkles size={15} aria-hidden="true" /> AI Mode
+        AI Mode
       </button>}
       {tabs.map((section) => <a key={section} className={'search-tab' + (section === 'news' || section === 'books' ? ' mobile-section' : '')}
         href={searchViewPath(name, section, newest)}

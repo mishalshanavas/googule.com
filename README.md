@@ -2,13 +2,15 @@
 
 Googule is a parody search engine for saved profiles and short debates. It accepts copied search URLs such as `https://googule.com/search?q=mishal&oq=mishal` and uses the first `q`. Visitors can create profiles from the homepage and receive a private edit link. When no saved profile or active debate matches, standard searches show linked web and reference results. Tavily provides web results through limited keyless access, or you can set `TAVILY_API_KEY` as a server-side secret. Wikipedia and Wiktionary provide reference results.
 
-Create a profile with one name or topic. Search also handles reordered names, common question wording, small spelling errors and details from results or the knowledge panel. For example, a profile for Nova Rook can match “tell me about Nova Rook”, “Rook Nova” and “Nova cartographer” when its details support that match. Exact names take priority. Equally strong candidates fall back to ordinary search.
+Create a profile with one name or topic. Search also handles reordered names, common question wording, small spelling errors and details from results or the knowledge panel. For example, a profile for Nova Rook can match “tell me about Nova Rook”, “Rook Nova” and “Nova cartographer” when its details support that match. Exact debate topics win a tie with a profile in general search. Saved profiles take priority over AI suggestions. Direct profile links always bypass debate matching. Equally strong candidates fall back to ordinary search.
 
-The Create page opens on **Googule AI**. Under **Your agent**, copy the private prompt into a trusted agent with HTTP access. A verified browser requests a 30-minute pass from `POST /api/agent/grant`. Anyone holding the pass can publish one new profile immediately. The prompt asks the agent to confirm the draft with you first. A remote agent needs a publicly reachable site. For localhost or chat-only agents, expand **Import JSON** and use the draft-only prompt.
+A search with no results links to a prefilled creation form for names up to 80 characters. New profiles require review before publication. On private edit links, choose **Save changes** directly or **Preview** first.
 
-Agents send `POST /api/agent/profiles` with JSON fields `name`, `results`, optional `panel`, optional `fun` and optional `photoBase64`. Supply the pass in `X-Googule-Agent` and the lowercase hex SHA-256 of the exact JSON bytes in `X-Googule-Content-SHA256`. Photo data must be standard base64 without a data URL prefix, from a still JPG, PNG or WebP up to 1 MB and 16 megapixels. The server returns a public link and private edit link on success. Photos await review.
+The Create page opens on **Googule AI**. Use the sidebar to write manually or import a JSON draft. Export JSON saves the profile text only. Photos, search tags and edit links are excluded. In the editor, filter results by title, address or snippet and expand a row to change it. Under **Your agent**, copy the private prompt into a trusted agent with HTTP access. A verified browser requests a 30-minute pass from `POST /api/agent/grant`. Anyone holding the pass can publish one new profile immediately. The prompt asks the agent to confirm the draft with you first. A remote agent needs a publicly reachable site. For localhost or chat-only agents, expand **Import JSON** and use the draft-only prompt.
 
-Googule AI drafts profiles from public HTTPS links or a pasted bio using the server’s OpenAI key. Links enable domain-filtered web search. The editor offers a photo from each accessible page or direct image link for review. Choose one you have permission to use, or upload your own. Photos remain private until approved.
+Agents send `POST /api/agent/profiles` with JSON fields `name`, `results`, optional `panel`, optional `fun` and optional `photoBase64`. Supply the pass in `X-Googule-Agent` and the lowercase hex SHA-256 of the exact JSON bytes in `X-Googule-Content-SHA256`. Photo data must be standard base64 without a data URL prefix, from a still JPG, PNG or WebP up to 1 MB and 16 megapixels. The server returns a public link and private edit link on success. Attached photos are public on publication.
+
+Googule AI drafts profiles from public HTTPS links or a pasted bio using the server’s OpenAI key. Links enable domain-filtered web search. The editor offers a photo from each accessible page or direct image link for review. Choose one you have permission to use, or upload your own. Photos are validated, converted to WebP and published on save. For a previously pending photo, open **Profile photo** in the private editor and select **Publish my existing photo when I save**. Other edits keep that photo private.
 
 **Playful results** adds optional fictional stories to a profile. Agents can send `fun: true` for the spoon race or a list of IDs from `spoon`, `plane`, `snack`, `pillow`, `socks` and `rain`.
 
@@ -42,6 +44,8 @@ aws amplifygen3 logs get --region us-east-1 --log-type build -e production -d "$
 
 Production uses the `GooguleProfiles` DynamoDB table, a private S3 bucket and a dedicated Amplify execution role. Configure `PROFILE_TABLE`, `SITE_BUCKET` and `NEXT_PUBLIC_TURNSTILE_SITE_KEY` in the production environment. Store `TURNSTILE_SECRET`, `IP_HASH_SECRET` and `OPENAI_API_KEY` as server-side Amplify secrets. Keep the IP hash secret stable across releases. Allow the production hostname in the Turnstile widget and S3 upload CORS policy.
 
+For a quick local check, `npm run validate` runs tests and TypeScript in parallel. Run `npm run verify` on Linux with Bash and curl to run the type check, tests, Amplify build and an isolated package smoke test. The smoke test checks WebP conversion and local HTTP routes using placeholder settings. Set `SMOKE_PORT` if port 43872 is busy. The CI workflow runs these checks on pull requests and pushes to main. New runs cancel older runs for the same ref.
+
 After deployment, check the homepage, a search, the profile API and a private edit link. New edit links put the token in a URL fragment so the browser sends it only in the edit API header.
 
 ## Debate release
@@ -68,19 +72,8 @@ aws dynamodb get-item --region us-east-1 --table-name GooguleProfiles \
 ```
 
 - Review the record's `hidden` and `reports`, and any `entry.profile` content. To manually hide a name, set `hidden = true` using a conditional update against the visibility and report count you observed. For an absent name, condition on `attribute_not_exists(pk)` and write a name record with `hidden = true`. Reread and reassess if the condition fails.
-- Review a pending photo by reading `entry.photo.key` from the record and downloading that sanitized object from the private `uploads/photos/` prefix. Approve only after visual review. Atomically change its state to `approved` and increment `entry.revision`, with a condition on the same revision, photo key, pending state, and visible name. Reject by removing `entry.photo` and incrementing the revision under the same conditions, then delete that sanitized object from S3. Check the public photo endpoint after the cache window.
+- To take a photo down, remove `entry.photo` and increment the revision in a conditional update checking both the previous revision and the exact photo key. Delete the corresponding sanitized object only after the update succeeds. Check the public endpoint after the 60-second cache window.
 - To restore a name after review, atomically set `hidden = false`, reset `reports = 0`, and increment `reportEpoch` (start at `1` if absent). Condition on the observed values of `hidden`, `reports`, and `reportEpoch`, using `attribute_not_exists` for absent fields. Old report keys are scoped to their epoch. Keep current-epoch keys for deduplication and remove old-epoch keys only if needed for storage maintenance.
-- Update the aliases and blocked-text patterns in `packages/shared/moderation.ts`, increment `BLOCKLIST_VERSION`, run tests and push the change to main. The blocklist is a starting list and requires maintenance. Periodically review pending photos and periodically reconcile unreferenced objects in `uploads/photos/` from interrupted requests. Check a sanitized object's age and current reference before cleanup.
-
-Example approve operation after review. Set `REVISION` to the observed integer and `PHOTO_KEY` to the reviewed object's exact key.
-
-```sh
-VALUES=$(jq -nc --arg key "$PHOTO_KEY" --arg revision "$REVISION" \
-  '{":k":{S:$key},":r":{N:$revision},":n":{N:((($revision|tonumber)+1)|tostring)},":p":{S:"pending"},":a":{S:"approved"},":f":{BOOL:false}}')
-aws dynamodb update-item --region us-east-1 --table-name GooguleProfiles --key "$NAME_KEY" \
-  --expression-attribute-names '{"#k":"key","#s":"state","#h":"hidden"}' --expression-attribute-values "$VALUES" \
-  --condition-expression 'entry.revision = :r AND entry.photo.#k = :k AND entry.photo.#s = :p AND (attribute_not_exists(#h) OR #h = :f)' \
-  --update-expression 'SET entry.photo.#s = :a, entry.revision = :n'
-```
+- Update the aliases and blocked-text patterns in `packages/shared/moderation.ts`, increment `BLOCKLIST_VERSION`, run tests and push the change to main. The blocklist is a starting list and requires maintenance. Periodically reconcile unreferenced objects in `uploads/photos/` from interrupted requests. Check a sanitized object's age and current reference before cleanup.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the request flow and [COSTS.md](COSTS.md) for the first-month cost model.

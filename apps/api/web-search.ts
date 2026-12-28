@@ -138,13 +138,17 @@ export function searchWeb(query: string, store: Store, request = fetch): Promise
 
   const pending = pendingWeb.get(id);
   if (pending) return pending;
+  const stale = () => cached && cached.expires + 30 * 60_000 > Date.now() ? cached.results : undefined;
   const search = collectResults(query, store, request).then(results => {
     if (results.length) {
       if (cachedWeb.size >= 100) cachedWeb.delete(cachedWeb.keys().next().value!);
       cachedWeb.set(id, { results, expires: Date.now() + 10 * 60 * 1000 });
     }
-    if (!results.length && cached && cached.expires + 30 * 60_000 > Date.now()) return cached.results;
-    return results;
+    return results.length ? results : stale() ?? results;
+  }, error => {
+    const previous = stale();
+    if (previous) return previous;
+    throw error;
   }).finally(() => pendingWeb.delete(id));
   pendingWeb.set(id, search);
   return search;

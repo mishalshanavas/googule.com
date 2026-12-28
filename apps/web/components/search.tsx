@@ -2,7 +2,7 @@
 
 import { Share2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { firstName, PAGE_SIZE, profilePath, searchPath } from '../../../packages/shared/profile';
+import { firstName, MAX_NAME_LENGTH, PAGE_SIZE, profilePath, searchPath } from '../../../packages/shared/profile';
 import { STORIES_PER_PAGE, debateCommand, debatePath, type SearchResponse } from '../../../packages/shared/debate';
 import { demoProfiles } from '../../../packages/shared/demo-profiles';
 import { Brand, SearchBox } from './brand';
@@ -83,7 +83,7 @@ export function Search({ demoPhoto }: {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const q = firstName(params);
-    const direct = params.get('debate');
+    const direct = params.get('profile') === '1' ? null : params.get('debate');
     const starting = /^set\s*:/u.test(q) && direct === null && params.get('profile') !== '1';
     setStartingDebate(starting);
     setDirectLink(direct !== null);
@@ -93,13 +93,14 @@ export function Search({ demoPhoto }: {
     setLoaded(true);
     if (starting || (!q && direct === null)) return;
     if (q) document.title = q + ' · Googule';
-    let abort: AbortController;
+    let abort: AbortController | undefined;
     let displayedDebate = '';
     let refresh: AbortController | undefined;
-    const request = new URLSearchParams({ q });
-    if (params.get('profile') === '1') request.set('profile', '1');
-    else if (direct !== null) request.set('debate', direct);
     function load() {
+      const current = new URLSearchParams(location.search);
+      const request = new URLSearchParams({ q: firstName(current), canonical: '1' });
+      if (current.get('profile') === '1') request.set('profile', '1');
+      else if (direct !== null) request.set('debate', direct);
       abort?.abort();
       refresh?.abort();
       displayedDebate = '';
@@ -111,7 +112,7 @@ export function Search({ demoPhoto }: {
       setShareStatus('');
       setManualLink('');
       setError('');
-      fetch('/api/search?' + request, { signal: AbortSignal.any([signal, AbortSignal.timeout(25000)]), cache: 'no-store' })
+      fetch('/api/search?' + request, { signal: AbortSignal.any([signal, AbortSignal.timeout(35000)]), cache: 'no-store' })
         .then(response => {
           const date = Date.parse(response.headers.get('date') ?? '');
           if (!signal.aborted && Number.isFinite(date)) serverOffset.current = date - Date.now();
@@ -159,13 +160,16 @@ export function Search({ demoPhoto }: {
     function sync(event: StorageEvent) {
       if (event.key === 'googule-active-debate') void recheck();
     }
-    load();
+    // Skip mounts discarded before the first request (including React Strict Mode).
+    let disposed = false;
+    queueMicrotask(() => { if (!disposed) load(); });
     const checkCurrent = window.setInterval(recheck, 30000);
     document.addEventListener('visibilitychange', recheck);
     window.addEventListener('storage', sync);
     window.addEventListener('pageshow', restore);
     return () => {
-      abort.abort();
+      disposed = true;
+      abort?.abort();
       refresh?.abort();
       window.clearInterval(checkCurrent);
       document.removeEventListener('visibilitychange', recheck);
@@ -174,11 +178,13 @@ export function Search({ demoPhoto }: {
     };
   }, []);
 
+  const profileName = lookup?.status === 'published' ? lookup.canonicalName ?? name : name;
+
   async function report() {
     setBusy(true);
     setMessage('');
     try {
-      const result = await write<{ status: string }>('/api/report', { name, challenge });
+      const result = await write<{ status: string }>('/api/report', { name: profileName, challenge });
       setMessage(result.status === 'duplicate' ? 'You already reported this name.' : 'Thanks. Your report has been received.');
       setReporting(false);
     } catch (err) {
@@ -211,6 +217,8 @@ export function Search({ demoPhoto }: {
   useEffect(() => {
     function readPage() {
       const params = new URLSearchParams(location.search);
+      setView(searchView(params));
+      setNewest(params.get('sort') === 'newest');
       setFilter(webFilters.find(item => item === params.get('source')) ?? 'All');
       const number = Number(params.get('page'));
       setPage(Number.isSafeInteger(number) && number > 0 && number <= total ? number : 1);
@@ -222,10 +230,22 @@ export function Search({ demoPhoto }: {
   const start = (page - 1) * PAGE_SIZE;
   const pageResults = results.slice(start, start + PAGE_SIZE);
   const showQuestions = profile && view === 'all' && page === 1;
-  const query = searchPath(name).slice('/search'.length);
+  const query = searchPath(profileName).slice('/search'.length);
   const approvedPhoto = lookup?.status === 'published' && lookup.hasPhoto ? '/api/photo' + query : undefined;
-  const placeholder = profile && demoPhoto?.name === name ? demoPhoto : undefined;
+  const placeholder = profile && demoPhoto?.name === profileName ? demoPhoto : undefined;
   const photo = approvedPhoto ?? placeholder?.src;
+
+  function navigateProfile(url: URL) {
+    history.pushState(null, '', url);
+    setView(searchView(url.searchParams));
+    setNewest(url.searchParams.get('sort') === 'newest');
+    setPage(1);
+    setAskOpen(false);
+    setShareStatus('');
+    setManualLink('');
+    heading.current?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
 
   function goToPage(number: number, source = filter) {
     const url = new URL(location.href);
@@ -234,7 +254,7 @@ export function Search({ demoPhoto }: {
     setFilter(source);
     if (number === 1) url.searchParams.delete('page');
     else url.searchParams.set('page', String(number));
-    history.pushState(history.state, '', url);
+    history.pushState(null, '', url);
     setPage(number);
     heading.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
@@ -243,7 +263,7 @@ export function Search({ demoPhoto }: {
   async function copySearchLink() {
     let path = searchPath(name);
     if (debate) path = debatePath(debate.id);
-    else if (profile) path = searchViewPath(name, view, newest);
+    else if (profile) path = searchViewPath(profileName, view, newest);
     if (canFilter && filter !== 'All') path += '&source=' + filter;
     if (page > 1) path += '&page=' + page;
     const link = new URL(path, location.origin).href;
@@ -257,8 +277,7 @@ export function Search({ demoPhoto }: {
   return <>
     <header id="search-top" className="search-header">
       <Brand />
-      <SearchBox initial={startingDebate && debateCommand(name)?.topic === '' ? name + ' ' : name} key={name} inputId={searchInputId} askOpen={askOpen}
-        onAsk={profile ? toggleAsk : undefined} />
+      <SearchBox initial={startingDebate && debateCommand(name)?.topic === '' ? name + ' ' : name} key={name} inputId={searchInputId} />
       {(profile || debate || web) && <div className="search-share">
         <button type="button" onClick={copySearchLink} aria-label={debate ? "Copy debate link" : "Copy search link"} title={debate ? "Copy debate link" : "Copy search link"}>
           <Share2 size={18} aria-hidden="true" />
@@ -269,8 +288,8 @@ export function Search({ demoPhoto }: {
         {webFilters.map(source => <button className="search-tab source-filter" type="button" key={source}
           aria-current={filter === source ? 'page' : undefined} onClick={() => goToPage(1, source)}>{source}</button>)}
       </nav>}
-      {profile && <SearchNavigation name={name} view={view} newest={newest}
-        onAsk={toggleAsk} askOpen={askOpen} />}
+      {profile && <SearchNavigation name={profileName} view={view} newest={newest}
+        onNavigate={navigateProfile} onAsk={toggleAsk} askOpen={askOpen} />}
     </header>
     <main className="search-main">
       {manualLink && (profile || debate || web) && <input aria-label="Share link" readOnly value={manualLink} onFocus={event => event.target.select()} />}
@@ -287,7 +306,12 @@ export function Search({ demoPhoto }: {
       {startingDebate && <p>Enter <code>set:yes</code> or <code>set:no</code> followed by the topic you want to debate.</p>}
       {lookup?.status === 'debate-inactive' && <h1 className="empty-title">This debate is no longer active.</h1>}
       {error && <p className="error" role="alert">{error}</p>}
-      {!error && lookup?.status === 'missing' && <h1 className="empty-title">No results</h1>}
+      {!error && lookup?.status === 'missing' && <>
+        <h1 className="empty-title">No results</h1>
+        {name.length <= MAX_NAME_LENGTH && <a className="secondary" href={'/create?' + new URLSearchParams({ q: name })}>
+          Create a profile for “{name}”
+        </a>}
+      </>}
       {error && <div className="actions">
         <button className="secondary" onClick={() => location.reload()}>Retry search</button>
         {name && !directLink && <a className="secondary" rel="noreferrer"
@@ -313,8 +337,8 @@ export function Search({ demoPhoto }: {
       </>}
       {total > 1 && <nav className="pagination pagination-pages" aria-label="Results pages">
         {page > 1 && <button onClick={() => goToPage(page - 1)}>Previous</button>}
-        {Array.from({ length: Math.max(10, total) }, (_, index) => index + 1).map(number =>
-          <button key={number} disabled={number > total} aria-current={number === page ? 'page' : undefined}
+        {Array.from({ length: total }, (_, index) => index + 1).map(number =>
+          <button key={number} aria-current={number === page ? 'page' : undefined}
             aria-label={'Page ' + number} onClick={() => goToPage(number)}>{number}</button>)}
         {page < total && <button onClick={() => goToPage(page + 1)}>Next</button>}
       </nav>}

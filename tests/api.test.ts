@@ -26,7 +26,7 @@ const example = {
 };
 
 function fixture(config: Partial<Parameters<typeof buildApi>[0]> = {}) {
-  const store = new MemoryStore();
+  const store = new MemoryStore(config.now);
   const photos = new MemoryPhotos();
   const challenge = turnstile('test-secret', ['googule.com'], (async (_url, options) => {
     const body = options?.body as URLSearchParams;
@@ -552,7 +552,7 @@ test('three distinct reports hide names with or without a profile and their prev
   }
 });
 
-test('photos require a single size-bound WebP upload and remain private until approved', async () => {
+test('staged photos stay private until attached, then publish immediately and respect reports', async () => {
   const { request, handle, create, store } = fixture();
   const grant = (size: number, type = 'image/webp') => request('/api/upload-url', 'POST', {
     name: 'a sample', size, type, challenge: 'upload',
@@ -572,12 +572,11 @@ test('photos require a single size-bound WebP upload and remain private until ap
   assert.equal((await put(upload, img)).status, 204);
   assert.equal((await put(upload, img)).status, 412);
   assert.equal((await create('another name', { uploadId: upload.id })).status, 422);
+  assert.equal((await request('/api/photo?q=a+sample')).status, 404);
   const created = await create('a sample', { uploadId: upload.id });
   assert.equal(created.status, 201);
-  assert.equal((await request('/api/photo?q=a+sample')).status, 404);
-  assert.equal((await (await request('/api/profile?q=a+sample')).json()).hasPhoto, false);
-  const row = store.names.get('a sample')!;
-  row.entry!.photo!.state = 'approved';
+  assert.equal(store.names.get('a sample')?.entry?.photo?.state, 'approved');
+  assert.match(await (await request('/api/preview?q=a+sample')).text(), /og:image/);
   const approved = await request('/api/photo?q=a+sample');
   assert.equal(approved.status, 200);
   assert.equal(approved.headers.get('content-type'), 'image/webp');
@@ -874,7 +873,7 @@ test('an agent pass creates one profile, attaches a sanitized private photo and 
   const responses = await Promise.all(['Maple Lake','Mesa Bay'].map(name => submit(name, png.toString('base64'))));
   assert.deepEqual(responses.map(res => res.status).sort(), [201, 409]);
   const created = await responses.find(res => res.status === 201)!.json();
-  assert.equal(created.photo, 'pending');
+  assert.equal(created.photo, 'approved');
   assert.ok(created.editLink.includes('#token='));
   const name = (await store.nameForId(created.id))!;
   const row = (await store.lookup(name))!.entry!;
@@ -882,7 +881,7 @@ test('an agent pass creates one profile, attaches a sanitized private photo and 
   const image = await sharp(await photos.fetch(row.photo!.key)).metadata();
   assert.equal(image.width, 600);
   assert.equal(image.format, 'webp');
-  assert.equal((await request('/api/photo?' + new URLSearchParams({ q: name }))).status, 404);
+  assert.equal((await request('/api/photo?' + new URLSearchParams({ q: name }))).status, 200);
   assert.equal((await submit('Another name', png.toString('base64'))).status, 409);
 });
 
@@ -902,8 +901,141 @@ test('the editor can send a photo with create, replace it and remove it without 
   const edit = (revision: number, extra: object) => request('/api/profile/' + id, 'PUT', {
     profile: example, revision, ...extra,
   }, undefined, {'x-googule-edit-token':new URL(editLink).hash.slice(7)});
-  assert.equal((await (await edit(1, {photoBase64})).json()).photo, 'pending');
+  assert.equal((await request('/api/photo?q=sea+quill')).status, 200);
+  assert.equal((await (await edit(1, {photoBase64})).json()).photo, 'approved');
   assert.equal(await photos.fetch(previous.key), undefined);
   assert.equal((await edit(2, {removePhoto:true})).status, 200);
   assert.equal((await store.lookup('sea quill'))!.entry!.photo, undefined);
+  assert.equal((await request('/api/photo?q=sea+quill')).status, 404);
+});
+
+test('long conversational matches return a stable target for sharing, photos and reports', async () => {
+  const { create, request, store } = fixture();
+  const name = 'nova rook';
+  await create(name);
+  const query = 'could you please tell me everything you know about the background of nova rook biography';
+  assert.ok(query.length > 80);
+  const match = await (await request('/api' + searchPath(query) + '&canonical=1')).json();
+  assert.equal(match.canonicalName, name);
+  assert.equal((await (await request('/api' + profilePath(match.canonicalName))).json()).status, 'published');
+  const preview = await (await request('/api/preview?q=rook+nova')).text();
+  assert.ok(preview.includes('q=nova+rook&amp;profile=1'));
+  await request('/api/report', 'POST', { name: match.canonicalName, challenge: 'report' });
+  assert.equal((await store.lookup(name))?.reports, 1);
+});
+
+test('quoted names keep reports out of the internal key space', async () => {
+  const { request, store } = fixture();
+  await request('/api/report', 'POST', { name: '"#debate-index"', challenge: 'report' });
+  assert.equal(await store.lookup('#debate-index'), undefined);
+});
+
+test('web outages use stale results only within the grace period and retry after recovery', async t => {
+  const store = new MemoryStore();
+  const query = 'cached outage test';
+  const start = Date.now();
+  const clock = t.mock.method(Date, 'now', () => start);
+  const success: typeof fetch = async () => Response.json({ results: [], pages: [{ title: 'Cached', key: 'Cached' }] });
+  const failure: typeof fetch = async () => { throw new Error('Offline'); };
+  const original = await searchWeb(query, store, success);
+  assert.ok(original.length);
+  clock.mock.mockImplementation(() => start + 11 * 60_000);
+  assert.deepEqual(await searchWeb(query, store, failure), original);
+  clock.mock.mockImplementation(() => start + 41 * 60_000);
+  await assert.rejects(searchWeb(query, store, failure));
+  assert.deepEqual(await searchWeb(query, store, success), original);
+});
+
+test('draft requests accept the advertised 6000 characters in multibyte text', async () => {
+  const { request } = fixture({ draftAI: async input => ({ name: input.name, ...example }) });
+  const draft = { name: 'nova rook', source: '界'.repeat(6000), challenge: 'draft' };
+  assert.equal((await request('/api/profile-draft', 'POST', draft)).status, 200);
+  assert.equal((await request('/api/profile-draft', 'POST', { ...draft, source: draft.source + 'x' })).status, 400);
+});
+
+test('hourly limits reset on the boundary using the same clock as retry-after', async () => {
+  let time = Date.UTC(2025, 0, 1, 10, 59, 58);
+  const { create } = fixture({ now: () => time });
+  for (const name of ['one', 'two', 'three']) assert.equal((await create(name)).status, 201);
+  const limited = await create('four');
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get('retry-after'), '2');
+  time += 2000;
+  assert.equal((await create('four')).status, 201);
+});
+
+test('saved searches skip the model and exact debates skip profile discovery', async () => {
+  let modelCalls = 0;
+  const { store, request, create } = fixture({ debateAI: {
+    async generate() { return argument; },
+    async matches() { modelCalls++; return true; },
+  } });
+  const debate = stanceRequest(request);
+  await debate.publish();
+  await create('Cedar Finch', { aliases: ['cedar notes'] });
+  const find = async (q: string) => (await request('/api' + searchPath(q))).json();
+  for (const q of ['cedar finch', 'cedar notes', 'finch cedar']) {
+    assert.equal((await find(q)).status, 'published');
+  }
+  let discoveries = 0;
+  store.profileCandidates = async () => { discoveries++; return new Set(); };
+  assert.equal((await find(topic)).debate.id, debate.id);
+  assert.equal(discoveries, 0);
+  assert.equal(modelCalls, 0);
+});
+
+test('parallel searches share classification, then refresh on replacement and timeout', async () => {
+  let calls = 0;
+  let time = Date.now();
+  const { request } = fixture({ now: () => time, debateAI: {
+    async generate() { return argument; },
+    async matches() { calls++; await new Promise(resolve => setImmediate(resolve)); return true; },
+  } });
+  const first = stanceRequest(request);
+  await first.publish();
+  const find = async () => (await request('/api/search?q=pizza')).json();
+  const results = await Promise.all(Array.from({ length: 10 }, find));
+  assert.ok(results.every(result => result.debate.id === first.id));
+  assert.equal((await find()).debate.id, first.id);
+  assert.equal(calls, 1);
+  const second = stanceRequest(request);
+  await second.publish();
+  assert.equal((await find()).debate.id, second.id);
+  assert.equal(calls, 2);
+  time += 60_000;
+  assert.equal((await find()).debate.id, second.id);
+  assert.equal(calls, 3);
+});
+
+test('failed classification can retry immediately and successful misses are reused', async () => {
+  let calls = 0;
+  const { request } = fixture({ debateAI: {
+    async generate() { return argument; },
+    async matches() {
+      if (++calls === 1) throw new Error('Offline');
+      return false;
+    },
+  } });
+  await stanceRequest(request).publish();
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await (await request('/api/search?q=cake')).json()).status, 'missing');
+  }
+  assert.equal(calls, 2);
+});
+
+test('older pending photos require an explicit owner edit to publish without uploading again', async () => {
+  const { create, request, store } = fixture();
+  const photoBase64 = (await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } }).png().toBuffer()).toString('base64');
+  const { id, editLink } = await (await create('Legacy Photo', { photoBase64 })).json();
+  const photo = (await store.lookup('legacy photo'))!.entry!.photo!;
+  photo.state = 'pending';
+  const edit = (revision: number, publishPhoto?: boolean, token = new URL(editLink).hash.slice(7)) =>
+    request('/api/profile/' + id, 'PUT', { revision, profile: example, publishPhoto }, undefined, { 'x-googule-edit-token': token });
+  assert.equal((await edit(1, true, 'invalid')).status, 403);
+  assert.equal((await (await edit(1)).json()).photo, 'pending');
+  assert.equal((await edit(1, true)).status, 409);
+  assert.equal((await request('/api/photo?q=legacy+photo')).status, 404);
+  assert.equal((await (await edit(2, true)).json()).photo, 'approved');
+  assert.equal((await store.lookup('legacy photo'))?.entry?.photo?.key, photo.key);
+  assert.equal((await request('/api/photo?q=legacy+photo')).status, 200);
 });

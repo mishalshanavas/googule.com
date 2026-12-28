@@ -3,7 +3,7 @@
 import { Mic } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Worker } from 'tesseract.js';
-import { MAX_NAME_LENGTH } from '../../../packages/shared/profile';
+import { MAX_QUERY_LENGTH } from '../../../packages/shared/debate';
 
 interface VoiceRecognition {
   lang: string;
@@ -54,7 +54,7 @@ export function SearchInputTools({ onText, onAsk, askOpen }: {
     active.lang = navigator.language;
     active.onresult = (event) => {
       const text = event.results[0]?.[0]?.transcript.trim();
-      if (text) onText(text.slice(0, MAX_NAME_LENGTH));
+      if (text) onText(text.slice(0, MAX_QUERY_LENGTH));
       setStatus(text ? 'Voice text added to the search field.' : 'No speech was recognized.');
     };
     active.onerror = ({ error }) => {
@@ -91,7 +91,7 @@ export function SearchInputTools({ onText, onAsk, askOpen }: {
       try {
         const { data: { text } } = await worker.recognize(file);
         const line = text.split(/\r?\n/).map((value) => value.trim()).find((value) => /[\p{L}\p{N}]/u.test(value));
-        if (line) onText(line.slice(0, MAX_NAME_LENGTH));
+        if (line) onText(line.slice(0, MAX_QUERY_LENGTH));
         setStatus(line ? 'Image text added to the search field.' : 'No readable text found. Try an image with a visible name.');
       } finally {
         await worker.terminate();

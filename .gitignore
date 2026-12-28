@@ -9,3 +9,5 @@ cdk.context.json
 .env*
 !.env.example
 next-env.d.ts
+
+/.local-profile/
