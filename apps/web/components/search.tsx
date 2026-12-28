@@ -1,6 +1,5 @@
 'use client';
 
-import { Share2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { firstName, MAX_NAME_LENGTH, PAGE_SIZE, profilePath, searchPath } from '../../../packages/shared/profile';
 import { STORIES_PER_PAGE, debateCommand, debatePath, type SearchResponse } from '../../../packages/shared/debate';
@@ -280,12 +279,22 @@ export function Search({ demoPhoto }: {
     <header id="search-top" className="search-header">
       <Brand />
       <SearchBox initial={startingDebate && debateCommand(name)?.topic === '' ? name + ' ' : name} key={name} inputId={searchInputId} />
-      {(profile || debate || web) && <div className="search-share">
-        <button type="button" onClick={copySearchLink} aria-label={debate ? "Copy debate link" : "Copy search link"} title={debate ? "Copy debate link" : "Copy search link"}>
-          <Share2 size={18} aria-hidden="true" />
-        </button>
-        <span className="search-share-status" role="status">{shareStatus}</span>
-      </div>}
+      <button type="button" className="guest-avatar" popoverTarget="guest-menu" aria-label="Guest menu, not signed in" title="Not signed in">
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+          <circle cx="16" cy="16" r="16" fill="var(--line)" />
+          <circle cx="16" cy="12" r="6" />
+          <path d="M4 26.58C5 22 10 20 16 20s11 2 12 6.58a16 16 0 0 1-24 0Z" />
+        </svg>
+      </button>
+      <div id="guest-menu" popover="auto" onToggle={() => { setShareStatus(''); setManualLink(''); }}>
+        <p>Not signed in</p>
+        <a href="/create">Create profile</a>
+        {(profile || debate || web) && <button type="button" onClick={copySearchLink}>
+          {debate ? 'Copy debate link' : 'Copy search link'}
+        </button>}
+        <span role="status">{shareStatus}</span>
+        {manualLink && <input aria-label="Share link" readOnly value={manualLink} onFocus={event => event.target.select()} />}
+      </div>
       {canFilter && <nav className="search-tabs" aria-label="Filter results">
         {webFilters.map(source => <button className="search-tab source-filter" type="button" key={source}
           aria-current={filter === source ? 'page' : undefined} onClick={() => goToPage(1, source)}>{source}</button>)}
@@ -294,7 +303,6 @@ export function Search({ demoPhoto }: {
         onNavigate={navigateProfile} onAsk={toggleAsk} askOpen={askOpen} />}
     </header>
     <main className="search-main">
-      {manualLink && (profile || debate || web) && <input aria-label="Share link" readOnly value={manualLink} onFocus={event => event.target.select()} />}
       {(profile || web || debate) && <h1 ref={heading} tabIndex={-1} className="sr-only">{viewLabels[resultsView]} results for {name}</h1>}
       {debate && <DebateOverview key={debate.id} page={page} debate={debate} onEnd={() => {
         forgetDebate(debate.id);

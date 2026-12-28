@@ -322,8 +322,9 @@ img { max-width: 100%; }
   font-size: 13px;
   box-shadow: var(--shadow);
 }
-.search-share { position: relative; grid-column: 3; grid-row: 1; justify-self: end; }
-.search-share button {
+.guest-avatar {
+  grid-area: 1 / 3;
+  justify-self: end;
   display: grid;
   place-items: center;
   width: 44px;
@@ -331,25 +332,37 @@ img { max-width: 100%; }
   padding: 0;
   border: 0;
   border-radius: 50%;
-  color: var(--ink);
+  color: var(--faint);
   background: transparent;
 }
-.search-share button:hover { background: var(--hover); }
-.search-share button svg circle { fill: currentColor; }
-.search-share button { color: var(--muted); }
-.search-share-status:not(:empty) {
-  position: absolute;
-  z-index: 5;
-  top: calc(100% + 8px);
-  right: 0;
-  width: max-content;
-  max-width: 220px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--brand-bg);
-  color: var(--brand-ink);
-  font-size: 13px;
+.guest-avatar:hover, .guest-avatar:has(+ :popover-open) { background: var(--hover); }
+#guest-menu {
+  position: fixed;
+  inset: 68px 24px auto auto;
+  margin: 0;
+  width: 210px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  font-size: 14px;
 }
+#guest-menu :is(p, span:not(:empty)) { display: block; padding: 8px 12px; color: var(--muted); font-size: 13px; }
+#guest-menu :is(a, button) {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+#guest-menu :is(a, button):hover { background: var(--hover); }
+#guest-menu input { width: 100%; }
 .header-link { margin-left: auto; color: var(--blue); text-decoration: none; font-size: 14px; }
 .editor-header { padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 .editor-header .header-link { margin-left: 0; margin-right: auto; }
@@ -1023,7 +1036,7 @@ img { max-width: 100%; }
   .search-header > .debate-publish, .search-header > .search-input-error { grid-column: 1 / -1; }
   .search-header .search-field { min-height: 46px; }
   .search-header .search-field input[name="q"] { padding-block: 10px; }
-  .search-share { grid-column: 3; }
+  #guest-menu { inset: 52px 16px auto auto; }
   .search-tabs { grid-column: 1 / -1; grid-row: 3; gap: 0; }
   .search-tabs-track .mobile-section { display: inline-flex; }
   .search-tabs .search-more { display: none; }
