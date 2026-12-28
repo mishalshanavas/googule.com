@@ -437,7 +437,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         // An ambiguous transport failure may have committed the write. Keep the file in that case.
         if (!await store.create(name, entry)) {
           await cleanup(photo?.key);
-          throw new ApiError(409, aliases.length ? 'This name or a search tag is already taken. Try a more specific phrase.'
+          throw new ApiError(409, aliases.length ? 'This name or a keyword is already taken. Try a more specific phrase.'
             : 'This name or topic is already taken. Try a more specific name.');
         }
         return json({ id, editLink: origin + '/edit/' + id + '#token=' + token,
@@ -461,7 +461,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         }
         if (!await store.update(name, entry, next)) {
           await cleanup(photo?.key);
-          throw new ApiError(409, 'This profile changed or a search tag is taken. Check your tags or reload the editor.');
+          throw new ApiError(409, 'This profile changed or a keyword is taken. Check your keywords or reload the editor.');
         }
         if (entry.photo?.key !== next.photo?.key) await cleanup(entry.photo?.key);
         return json({ revision: next.revision, photo: next.photo?.state });

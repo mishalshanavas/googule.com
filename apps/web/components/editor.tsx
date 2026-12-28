@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { DISPLAY_URL_PATTERN, firstName, formatSearchTags, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_RESULTS, RESULT_CATEGORIES, normalizeName, profilePath, searchPath, searchTags, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
+import { DISPLAY_URL_PATTERN, firstName, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_RESULTS, RESULT_CATEGORIES, normalizeName, profilePath, searchPath, uniqueKeywords, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
 import { copyText, responseData, write } from './api';
 import { Challenge } from './challenge';
 import { KnowledgePanel, ResultCards, resultSite } from './results';
-import { ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Download, Check, ChevronDown, Copy, Eye, ImageIcon, PenLine, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Download, Check, ChevronDown, Copy, Eye, ImageIcon, PenLine, Plus, Search, Trash2, X } from 'lucide-react';
 import { ProfileAssistant } from './profile-assistant';
 import { playfulResults, type DraftPreview, type DraftPhoto } from '../../../packages/shared/profile-draft';
 import { ProfileDashboard } from './profile-dashboard';
@@ -59,6 +59,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const manual = mode === 'manual';
   const [name, setName] = useState('');
+  const [keywords, setKeywords] = useState<string[]>([]);
   const [tagText, setTagText] = useState('');
   const [profile, setProfile] = useState<Profile>({ results: [{ ...emptyResult }] });
   const [loaded, setLoaded] = useState(false);
@@ -79,11 +80,19 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   const [availability, setAvailability] = useState<Lookup['status'] | 'checking' | 'unknown'>();
   const initialToken = useRef<string | null>(null);
   const query = normalizeName(name);
-  const aliases = searchTags(tagText, query);
-  const tagError = tagText.split('"').length % 2 === 0 ? 'Close the quotation marks around your tag.'
-    : aliases.length > MAX_ALIASES ? 'Use up to ' + MAX_ALIASES + ' search tags.'
+  const savedKeywords = uniqueKeywords(keywords, query);
+  const additions = tagText.split(',').map(value => value.trim().replace(/^"(.*)"$/, '$1'));
+  // Saving includes the current input even if the user skips Add keyword.
+  const aliases = uniqueKeywords([...savedKeywords, ...additions], query);
+  const tagError = aliases.length > MAX_ALIASES ? 'Use up to ' + MAX_ALIASES + ' keywords.'
     : aliases.some(tag => tag.length > MAX_NAME_LENGTH || tag.startsWith('#') || !/[\p{L}\p{N}]/u.test(tag))
-      ? 'Use letters or numbers in each tag, up to ' + MAX_NAME_LENGTH + ' characters. Leave out the leading #.' : '';
+      ? 'Use letters or numbers in each keyword, up to ' + MAX_NAME_LENGTH + ' characters. Leave out the leading #.' : '';
+  function addKeywords() {
+    if (tagError || busy || assisting || aliases.length === savedKeywords.length) return;
+    setKeywords(aliases);
+    setTagText('');
+    document.getElementById('search-tags')?.focus();
+  }
 
   useEffect(() => {
     if (editing || !query || link) {
@@ -141,7 +150,8 @@ export function Editor({ editing = false }: { editing?: boolean }) {
         if (controller.signal.aborted) return;
         setEdit(data);
         setName(data.name);
-        setTagText(formatSearchTags(data.aliases ?? []));
+        setKeywords(data.aliases ?? []);
+        setTagText('');
         setProfile(data.profile);
       } catch (err) {
         if (!controller.signal.aborted) setError((err as Error).message);
@@ -356,15 +366,32 @@ export function Editor({ editing = false }: { editing?: boolean }) {
   </div>;
   const tagsField = <div className="editor-field search-tags">
     <div className="editor-row">
-      <label htmlFor="search-tags">Search tags</label>
+      <label htmlFor="search-tags">Additional keywords</label>
       <span>{aliases.length} / {MAX_ALIASES}</span>
     </div>
-    <input id="search-tags" value={tagText} autoComplete="off" spellCheck={false} disabled={busy || assisting}
-      placeholder={'Nickname, username, "full name"'} aria-describedby="tag-help" aria-invalid={!!tagError}
-      onChange={event => setTagText(event.target.value)}
-      onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }}
-      onBlur={() => { if (!tagError) setTagText(formatSearchTags(aliases)); }} />
-    <p id="tag-help">Separate tags with commas. Put phrases in quotes.</p>
+    <div className="keyword-entry">
+      <input id="search-tags" value={tagText} autoComplete="off" spellCheck={false} disabled={busy || assisting}
+        placeholder="Nickname, username or phrase" aria-describedby="tag-help" aria-invalid={!!tagError}
+        onChange={event => setTagText(event.target.value)}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            addKeywords();
+          }
+        }} />
+      <button className="outline-action" type="button" onClick={addKeywords}
+        disabled={busy || assisting || !!tagError || aliases.length === savedKeywords.length}>Add keyword</button>
+    </div>
+    <p id="tag-help">{tagText.trim() && aliases.length === savedKeywords.length
+      ? 'This name or keyword is already included.' : 'People can search for these phrases. Separate multiple phrases with commas.'}</p>
+    {savedKeywords.length > 0 && <div className="keyword-list">
+      {savedKeywords.map(keyword => <button type="button" key={keyword} disabled={busy || assisting}
+        aria-label={'Remove keyword ' + keyword} onClick={() => {
+          setKeywords(savedKeywords.filter(item => item !== keyword));
+          setMessage('');
+          setError('');
+        }}>{keyword}<X size={13}/></button>)}
+    </div>}
     {tagError && <p role="alert">{tagError}</p>}
   </div>;
   const playfulMenu = profile.results.length < MAX_RESULTS && extras.length > 0 && <details className="playful-results">
@@ -383,7 +410,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
       <div className="desk-intro">
         <h1 ref={heading} tabIndex={-1}>{editing && edit && !review && !link ? displayName : title}</h1>
         {populated && query && <button className="outline-action" type="button" onClick={exportFile}
-          title="Download profile text without the photo, tags or private link"><Download size={15}/>Export JSON</button>}
+          title="Download profile text without the photo, keywords or private link"><Download size={15}/>Export JSON</button>}
       </div>
       {importError && <p role="alert">{importError}</p>}
       {!loaded ? <p role="status">Loading…</p> : link ? <section className="published-profile">
@@ -393,7 +420,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
           <button onClick={async () => setMessage(await copyText(location.origin + publicUrl))}><Copy size={16}/>Copy search link</button>
         </div>
         <h2>Private edit link</h2>
-        <p>Save this link to edit your search tags, results, knowledge panel and photo later. Anyone with the link can make changes. Your published name is fixed.</p>
+        <p>Save this link to edit your keywords, results, knowledge panel and photo later. Anyone with the link can make changes. Your published name is fixed.</p>
         <input aria-label="Private edit link" id="private-link" readOnly value={link} onFocus={event => event.currentTarget.select()} />
         <div className="editor-actions">
           <button onClick={async () => setMessage(await copyText(link))}><Copy size={16}/>Copy edit link</button>
@@ -446,7 +473,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
         </section> : <>
           <section className="identity" id="identity">
             {nameField}
-            {mode !== 'ai' && tagsField}
+            {tagsField}
           </section>
           {!editing && <ProfileAssistant mode={mode} name={name} aliases={aliases} onApply={applyDraft} onBusy={setAssisting} taken={taken || !!tagError}/>}
           {!manual && populated && <button className="resume-draft" type="button" disabled={assisting}

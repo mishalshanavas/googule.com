@@ -3,7 +3,7 @@ export const PAGE_SIZE = 10;
 export const MAX_PROFILE_BYTES = 12 * 1024;
 export const MAX_UPLOAD_BYTES = 200_000;
 export const MAX_NAME_LENGTH = 80;
-export const MAX_ALIASES = 5;
+export const MAX_ALIASES = 10;
 export const DISPLAY_URL_PATTERN = /^(?:https?:\/\/)?[^\s/@?#<>]+\.[^\s/@?#<>.]+(?:[/?#][^\s<>]*)?$/iu;
 export const ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -69,10 +69,14 @@ export function normalizeName(name: string) {
 }
 
 export function searchTags(text: string, name: string) {
+  return uniqueKeywords(Array.from(text.matchAll(/"([^"]*)"|[^\s,"]+/gu), match => match[1] ?? match[0]), name);
+}
+
+export function uniqueKeywords(values: string[], name: string) {
   const seen = new Set([phraseKey(name)]);
   const tags: string[] = [];
-  for (const match of text.matchAll(/"([^"]*)"|[^\s,"]+/gu)) {
-    const tag = normalizeName(match[1] ?? match[0]);
+  for (const value of values) {
+    const tag = normalizeName(value);
     const key = phraseKey(tag);
     if (!key || seen.has(key)) continue;
     seen.add(key);

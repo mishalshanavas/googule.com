@@ -11,7 +11,7 @@ const methods = [
   { id: 'agent', label: 'Your agent' },
 ] as const;
 const sections = [
-  { id: 'identity', label: 'Name and tags' },
+  { id: 'identity', label: 'Name and keywords' },
   { id: 'results', label: 'Search results' },
   { id: 'photo', label: 'Profile photo' },
   { id: 'panel', label: 'Knowledge panel' },

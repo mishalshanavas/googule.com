@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import sharp from 'sharp';
 import { S3Client } from '@aws-sdk/client-s3';
-import { firstName, formatSearchTags, normalizeName, profilePath, searchPath, searchTags } from '../packages/shared/profile';
+import { firstName, formatSearchTags, MAX_ALIASES, uniqueKeywords, normalizeName, profilePath, searchPath, searchTags } from '../packages/shared/profile';
 import { demoProfiles } from '../packages/shared/demo-profiles';
 import { BLOCKLIST_VERSION, blockedName, blockedText } from '../packages/shared/moderation';
 import { buildApi } from '../apps/api/api';
@@ -461,6 +461,21 @@ test('search tags deduplicate the main name and resolve quoted phrases and handl
   for (const q of [...aliases, name, '"mishal shanavas"', '"michu dev"']) {
     const response = await request('/api' + searchPath(q));
     assert.deepEqual(await response.json(), { status: 'published', profile: example, hasPhoto: false });
+  }
+});
+
+test('additional keywords preserve phrases, respect the limit and resolve to the profile', async () => {
+  const { request, create } = fixture();
+  const name = 'Mishal Shanavas';
+  const aliases = uniqueKeywords([name, 'Mishal backend developer', 'mishal  backend developer',
+    ...Array.from({ length: MAX_ALIASES - 1 }, (_, i) => 'mishal project ' + i)], name);
+  assert.equal(aliases.length, MAX_ALIASES);
+  assert.equal(aliases[0], 'mishal backend developer');
+  assert.equal((await create(name, { aliases: [...aliases, 'extra keyword'] })).status, 400);
+  assert.equal((await create(name, { aliases })).status, 201);
+  for (const keyword of [aliases[0], aliases.at(-1)!]) {
+    assert.deepEqual(await (await request('/api' + searchPath(keyword))).json(),
+      { status: 'published', profile: example, hasPhoto: false });
   }
 });
 

@@ -171,6 +171,9 @@
 .profile-editor .editor-field { gap: 4px; }
 .profile-editor .search-tags .editor-row span { font-size: 13px; color: var(--muted); }
 .profile-editor .profile-review .search-tags { margin-top: 18px; }
+.profile-editor .keyword-entry { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; width:100%; }
+.profile-editor .keyword-list { display:flex; flex-wrap:wrap; gap:0 14px; min-width:0; }
+.profile-editor .keyword-list button { min-height:26px; max-width:100%; color:var(--link); text-align:left; }
 .profile-editor #tag-help { font-size:12px; }
 .profile-editor form > .editor-field { margin-bottom: 30px; }
 .profile-editor label { font-weight: 500; }
