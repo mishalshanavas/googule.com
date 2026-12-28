@@ -9,7 +9,8 @@
     "apps/web"
   ],
   "scripts": {
-    "dev": "node --env-file-if-exists=.env.debate.local --import tsx apps/api/local.ts",
+    "admin:key": "node scripts/admin-key.mjs",
+    "dev": "node --env-file-if-exists=.env.admin.local --env-file-if-exists=.env.debate.local --import tsx apps/api/local.ts",
     "build": "npm run build --workspace apps/web && esbuild apps/api/amplify.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.js",
     "build:amplify": "adapter-nodejs build",
     "check": "tsc --noEmit",

@@ -5,7 +5,7 @@ import { FOOTER } from '../../../packages/shared/copy';
 
 export function SiteFooter() {
   const path = usePathname();
-  if (path.startsWith('/create') || path.startsWith('/edit')) return null;
+  if (path.startsWith('/admin') || path.startsWith('/create') || path.startsWith('/edit')) return null;
   if (path.startsWith('/search')) return <footer className="site-footer search-footer">
     <p>{FOOTER}</p>
     <nav aria-label="Footer" className="footer-links">

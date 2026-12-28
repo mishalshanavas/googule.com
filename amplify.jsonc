@@ -8,7 +8,7 @@
   "servers": {
     "default": {
       "entrypoint": "dist/server.js",
-      "routes": ["/api", "/search", "/edit", "/create"],
+      "routes": ["/api", "/admin", "/search", "/edit", "/create"],
       "static_directory": "apps/web/out"
     }
   }

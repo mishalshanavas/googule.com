@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ADMIN_HEADER } from '../../../packages/shared/admin';
 import { DISPLAY_URL_PATTERN, firstName, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PHOTOS, MAX_RESULTS, RESULT_CATEGORIES, normalizeName, profilePath, searchPath, uniqueKeywords, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
 import { copyText, responseData, write } from './api';
 import { Challenge } from './challenge';
@@ -47,7 +48,10 @@ function getEditToken(id: string) {
   } catch { return token ?? ''; }
 }
 
-export function Editor({ editing = false }: { editing?: boolean }) {
+export function Editor({ editing = false, admin }: {
+  editing?: boolean;
+  admin?: { id: string; key: string; back: () => void };
+}) {
   const [mode, setMode] = useState<CreationMode>(editing ? 'manual' : 'ai');
   const [review, setReview] = useState(false);
   const [linkedSources, setLinkedSources] = useState<string[]>([]);
@@ -135,8 +139,8 @@ export function Editor({ editing = false }: { editing?: boolean }) {
       setLoaded(true);
       return;
     }
-    const id = location.pathname.split('/')[2] ?? '';
-    const editToken = initialToken.current ?? (initialToken.current = getEditToken(id));
+    const id = admin?.id ?? location.pathname.split('/')[2] ?? '';
+    const editToken = admin?.key ?? initialToken.current ?? (initialToken.current = getEditToken(id));
     if (!ID_PATTERN.test(id) || !editToken) {
       setError('Open the private edit link you saved when you created this profile.');
       setLoaded(true);
@@ -149,7 +153,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
       try {
         const response = await fetch('/api/edit/' + id, {
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
-          cache: 'no-store', headers: { 'x-googule-edit-token': editToken },
+          cache: 'no-store', headers: { [admin ? ADMIN_HEADER : 'x-googule-edit-token']: editToken },
         });
         const data = await responseData<EditProfile>(response);
         if (controller.signal.aborted) return;
@@ -167,7 +171,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
       }
     });
     return () => controller.abort();
-  }, [editing]);
+  }, [editing, admin?.id, admin?.key]);
 
   function setResult(index: number, key: keyof Result, value: string) {
     setProfile((current) => ({ ...current, results: current.results.map((result, position) =>
@@ -261,7 +265,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
         const updated = await write<Pick<EditProfile, 'revision' | 'photo' | 'photoCount'>>('/api/profile/' + edit.id, {
           name, profile, aliases, revision: edit.revision,
           ...(keepPrivate ? { removePhoto: removal, publishPhoto: publishPhoto && !removal } : { gallery }),
-        }, 'PUT', token);
+        }, 'PUT', admin ? { adminKey: token } : token);
         setEdit({ ...edit, ...updated, name: name.trim(), photo: updated.photo, profile, aliases });
         setKeywords(aliases);
         setTagText('');
@@ -453,7 +457,7 @@ export function Editor({ editing = false }: { editing?: boolean }) {
       </div>
     </>}
     {edit?.photo === 'pending' && (gallery.length ? <p>Saving replaces your private photo.</p> : <div className="editor-row">
-      {removal ? <p>Private photo will be removed on save.</p> :
+      {removal ? <p>Private photo will be removed on save.</p> : admin ? <p>Private photo</p> :
         <label className="option"><input type="checkbox" checked={publishPhoto}
           onChange={event => setPublishPhoto(event.target.checked)} />Publish my existing photo when I save</label>}
       <button type="button" onClick={() => setRemoval(!removal)}>{removal ? 'Undo removal' : 'Remove photo'}</button>
@@ -497,6 +501,8 @@ export function Editor({ editing = false }: { editing?: boolean }) {
     published={!!link} review={review} disabled={busy || assisting || processing} importFile={importFile}
     select={next => { setMode(next); setReview(false); setImportError(''); setError(''); }}>
       <div className="desk-intro">
+        {admin && <button className="outline-action" type="button" disabled={busy || processing} onClick={admin.back}>
+          <ArrowLeft size={15}/>Profiles</button>}
         <h1 ref={heading} tabIndex={-1}>{editing && edit && !review && !link ? displayName : title}</h1>
         {populated && query && <button className="outline-action" type="button" onClick={exportFile}
           title="Download profile text without photos, keywords or private link"><Download size={15}/>Export JSON</button>}

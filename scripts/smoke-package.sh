@@ -32,7 +32,7 @@ for attempt in {1..50}; do
 done
 kill -0 "$server_pid"
 grep -qi '<!doctype html>' search.html
-for route in create edit/11111111-1111-4111-8111-111111111111; do
+for route in admin create edit/11111111-1111-4111-8111-111111111111; do
   curl --fail --silent --show-error --max-time 5 "$base/$route" -o page.html
   grep -qi '<!doctype html>' page.html
 done

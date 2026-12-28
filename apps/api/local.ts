@@ -28,6 +28,7 @@ const api = buildApi({
   photos,
   localUploads: photos,
   origin: 'http://' + host + ':' + port,
+  adminHash: process.env.ADMIN_TOKEN_HASH,
   ipSecret: randomBytes(32).toString('hex'),
   verify: async (token) => {
     if (token !== 'local-development') throw new ApiError(403, 'Development verification failed.');

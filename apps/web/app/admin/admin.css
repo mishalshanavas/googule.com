@@ -1,0 +1,83 @@
+.admin {
+  color-scheme: dark;
+  --line: #2d3034;
+  --ink: #e2e5e8;
+  --muted: #a5abb2;
+  --link: #95b9df;
+  min-height: 100svh;
+  background: #0d0e10;
+  color: var(--ink);
+  font: 400 13px/1.45 var(--font-geist), system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.admin :is(header, .admin-tools, .admin-actions, footer, button, a, article) { display: flex; align-items: center; gap: 8px; }
+.admin header { height: 50px; padding: 0 20px; border-bottom: 1px solid var(--line); gap: 18px; }
+.admin header span, .admin small, .admin footer, .admin dialog p { color: var(--muted); }
+.admin header .wordmark { font: 500 22px/1 "Google Sans", sans-serif; }
+.admin header .wordmark span { color: var(--ink); }
+.admin header .wordmark .brand-accent { color: #64a69e; }
+.admin header button { margin-left: auto; }
+.admin svg { width: 15px; height: 15px; flex-shrink: 0; }
+.admin :is(button, input, select) {
+  border: 1px solid #3a3e44;
+  background: #16181b;
+  color: inherit;
+  padding: 6px 10px;
+  border-radius: 6px;
+  min-height: 32px;
+  font: inherit;
+}
+.admin button { justify-content: center; background: transparent; }
+.admin button:enabled:hover, .admin nav [aria-current] { background: #202226; }
+.admin .primary-action { border-color: #316ba8; background: #225c99; color: white; }
+.admin .primary-action:enabled:hover { background: #2a6bb2; }
+.admin form { max-width: 350px; padding: 0 18px; margin: 14vh auto; display: grid; gap: 12px; }
+.admin form input { min-width: 0; width: 100%; }
+.admin h1 { font-size: 24px; font-weight: 550; margin-bottom: 18px; }
+.admin-layout { display: grid; grid-template-columns: 215px minmax(0, 1fr); min-height: calc(100svh - 50px); }
+.admin nav { padding: 18px 10px; border-right: 1px solid var(--line); }
+.admin nav button { justify-content: flex-start; width: 100%; border: 0; margin-bottom: 3px; }
+.admin section { padding: 28px; width: 100%; max-width: 1240px; }
+.admin-tools { flex-wrap: wrap; margin-bottom: 18px; }
+.admin-tools label { position: relative; flex: 1; max-width: 440px; }
+.admin-tools label svg { position: absolute; left: 10px; top: 9px; color: var(--muted); }
+.admin-tools input { padding-left: 32px; width: 100%; }
+.admin [role=alert] { color: #edaba7; }
+.admin [role=status]:not(:empty), .admin [role=alert] { margin-bottom: 12px; }
+.admin-list { border: 1px solid var(--line); border-radius: 8px; }
+.admin article, .admin footer { padding: 12px 16px; gap: 18px; }
+.admin article { border-bottom: 1px solid var(--line); }
+.admin article > div:first-child { flex: 1; min-width: 0; }
+.admin article span { width: 74px; color: var(--muted); }
+.admin .reported { color: #dfb17e; }
+.admin strong { font-weight: 550; font-size: 14px; }
+.admin small { display: block; margin-top: 3px; font-size: 12px; }
+.admin-actions { justify-content: flex-end; flex-wrap: wrap; }
+.admin-actions a { text-decoration: none; gap: 4px; padding: 6px; }
+.admin-actions a:hover { text-decoration: underline; }
+.admin-actions a svg { width: 12px; }
+.admin-actions button { min-height: 29px; padding: 4px 9px; }
+.admin footer { justify-content: space-between; font-size: 12px; }
+.admin dialog { width: min(390px, 92vw); border: 1px solid #42454b; border-radius: 10px; background: #15171a; color: inherit; padding: 20px; }
+.admin dialog::backdrop { background: #0009; }
+.admin h2 { font-size: 18px; margin-bottom: 14px; }
+.admin dialog p { margin: 6px 0 20px; }
+@media(max-width: 940px) {
+  .admin-layout { display: block; }
+  .admin nav { display: flex; padding: 8px 14px; gap: 6px; border: 0; border-bottom: 1px solid var(--line); }
+  .admin nav button { width: auto; margin: 0; }
+  .admin section { padding: 20px 14px; }
+}
+@media(max-width: 700px) {
+  .admin header { padding: 0 14px; gap: 12px; }
+  .admin header > span { display: none; }
+  .admin article { flex-wrap: wrap; gap: 8px 16px; padding: 14px; }
+  .admin article > div:first-child, .admin-tools label { flex: 0 0 100%; max-width: none; }
+  .admin-actions { width: 100%; justify-content: flex-start; }
+  .admin input { font-size: 16px; }
+}
+.admin .empty { padding: 24px 16px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.admin dialog:has(.admin-preview) { width: min(600px, 92vw); }
+.admin-preview { max-height: 60svh; overflow: auto; margin-bottom: 16px; }
+.admin-preview > div { border-top: 1px solid var(--line); padding: 12px 0; }
+.admin-preview p { margin: 6px 0; }

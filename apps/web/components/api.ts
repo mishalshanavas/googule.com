@@ -1,4 +1,6 @@
-export async function write<T>(path: string, body: object, method = 'POST', token?: string): Promise<T> {
+import { ADMIN_HEADER } from '../../../packages/shared/admin';
+
+export async function write<T>(path: string, body: object, method = 'POST', token?: string | { adminKey: string }): Promise<T> {
   const data = JSON.stringify(body);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data));
   const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -6,7 +8,7 @@ export async function write<T>(path: string, body: object, method = 'POST', toke
     signal: AbortSignal.timeout(30_000), method, body: data, cache: 'no-store', referrerPolicy: 'no-referrer',
     headers: {
       'content-type': 'application/json', 'x-googule-content-sha256': hash,
-      ...(token ? { 'x-googule-edit-token': token } : {}),
+      ...(typeof token === 'object' ? { [ADMIN_HEADER]: token.adminKey } : token ? { 'x-googule-edit-token': token } : {}),
     },
   });
   return responseData<T>(response);

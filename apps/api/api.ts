@@ -1,3 +1,5 @@
+import { ADMIN_HEADER } from '../../packages/shared/admin';
+import { adminAction, requireAdmin } from './admin';
 import { draftInput, generateDraft, parseDraft } from './profile-draft';
 import { randomUUID } from 'node:crypto';
 import { resultIcons } from './result-icons';
@@ -117,16 +119,30 @@ interface Config {
   debateAI?: DebateAI;
   draftAI?: typeof generateDraft;
   webSearch?: typeof searchWeb;
+  adminHash?: string;
   iconRequest?: typeof fetch;
   now?: () => number;
 }
 
-export function buildApi({ store, photos, origin, ipSecret, verify, localUploads, draftAI = generateDraft, debateAI = openAIDebates(), webSearch = searchWeb, iconRequest, now = Date.now }: Config) {
-  async function authenticate(id: string, req: Request) {
+export function buildApi({ store, photos, origin, ipSecret, verify, localUploads, draftAI = generateDraft, debateAI = openAIDebates(), webSearch = searchWeb, iconRequest, adminHash, now = Date.now }: Config) {
+  async function checkAdmin(req: Request, ip?: string) {
+    if (adminHash) {
+      const hour = Math.floor(now() / 3_600_000);
+      const end = (hour + 1) * 3600;
+      if (!await store.rate('admin:' + hour + ':' + viewerKey(ip, ipSecret), end, 120)) {
+        throw new ApiError(429, 'Admin request limit reached.', Math.max(1, end - Math.floor(now() / 1000)));
+      }
+    }
+    requireAdmin(req, adminHash);
+  }
+
+  async function authenticate(id: string, req: Request, ip?: string) {
+    const admin = req.headers.has(ADMIN_HEADER);
+    if (admin) await checkAdmin(req, ip);
     const name = await store.nameForId(id);
     const row = name ? await store.lookup(name) : undefined;
     const valid = verifyToken(req.headers.get(EDIT_HEADER), row?.entry?.tokenHash ?? fallbackDigest);
-    if (!valid || !name || !row?.entry || row.entry.id !== id) throw new ApiError(403, 'Open your original edit link to access this profile.');
+    if ((!admin && !valid) || !name || !row?.entry || row.entry.id !== id) throw new ApiError(403, 'Open your original edit link to access this profile.');
     if (row.hidden || blockedName(name)) throw new ApiError(409, 'This profile is unavailable for editing.');
     return { name, entry: row.entry };
   }
@@ -338,6 +354,11 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
       const read = req.method === 'GET' || req.method === 'HEAD';
       const edit = new RegExp('^/api/(edit|profile)/(' + ID_PATTERN.source.slice(1, -1) + ')$').exec(path);
 
+      if (req.method === 'POST' && path === '/api/admin') {
+        await checkAdmin(req, verifiedIp);
+        return json(await adminAction(store, await getJson(req), now()), 200, NOINDEX);
+      }
+
       if (req.method === 'POST' && path === '/api/stances') return await createDebate(req, verifiedIp);
 
       const stance = debateRoute.exec(path);
@@ -430,7 +451,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
       }
 
       if (read && edit?.[1] === 'edit') {
-        const { name, entry } = await authenticate(edit[2], req);
+        const { name, entry } = await authenticate(edit[2], req, verifiedIp);
         const response: EditProfile = {
           id: entry.id, name: entry.searchName ?? name, revision: entry.revision, profile: entry.profile,
           aliases: entry.aliases, matchName: entry.matchName, photo: entry.photo?.state, photoCount: photoKeys(entry.photo).length,
@@ -467,8 +488,11 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
       }
 
       if (req.method === 'PUT' && edit?.[1] === 'profile') {
-        const { name, entry } = await authenticate(edit[2], req);
+        const { name, entry } = await authenticate(edit[2], req, verifiedIp);
         const body = await getJson(req);
+        if (req.headers.has(ADMIN_HEADER) && entry.photo?.state === 'pending' && body.publishPhoto) {
+          throw new ApiError(403, 'Only the profile owner can publish a private photo.');
+        }
         if (body.revision !== entry.revision) throw new ApiError(409, 'The profile changed. Reload the editor before trying again.');
         const profile = profileInput(body.profile);
         // Keep the storage key, reports and private edit link stable across name changes.
@@ -512,7 +536,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         let name: string;
         if (body.id !== undefined) {
           if (typeof body.id !== 'string' || !ID_PATTERN.test(body.id)) throw new ApiError(400, 'Open the original edit link.');
-          ({ name } = await authenticate(body.id, req));
+          ({ name } = await authenticate(body.id, req, verifiedIp));
           const key = viewerKey(verifiedIp, ipSecret);
           const hour = Math.floor(now() / 3_600_000);
           const end = (hour + 1) * 3600;

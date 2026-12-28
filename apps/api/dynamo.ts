@@ -1,9 +1,10 @@
 import { profileKeys } from './profile-match';
 import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, PutCommand, TransactWriteCommand, UpdateCommand, type TransactWriteCommandInput } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, ScanCommand, PutCommand, TransactWriteCommand, UpdateCommand, type TransactWriteCommandInput } from '@aws-sdk/lib-dynamodb';
 import { DEBATE_DURATION, type Argument } from '../../packages/shared/debate';
 import { tokenHash } from './auth';
-import { phraseKeys, type DebateDraft, type DebateEntry, type DebateRecord, type NameRecord, type SavedProfile, type Store } from './store';
+import type { AdminProfile, ReviewAction } from '../../packages/shared/admin';
+import { profileSummary, phraseKeys, type DebateDraft, type DebateEntry, type DebateRecord, type NameRecord, type SavedProfile, type Store } from './store';
 
 export class DynamoStore implements Store {
   private readonly db = DynamoDBDocumentClient.from(new DynamoDBClient({ maxAttempts: 2 }), {
@@ -106,6 +107,41 @@ export class DynamoStore implements Store {
     await this.changeIndex(id, Date.now(), 'tokenHash = :hash AND attribute_exists(argument)', 'SET ended = :ended', {
       ':hash': tokenHash, ':ended': true,
     });
+  }
+
+  async adminProfiles(cursor?: string) {
+    // A scan page can contain only index/rate records. Always pass the continuation key.
+    const page = await this.db.send(new ScanCommand({
+      TableName: this.table, Limit: 100, ConsistentRead: true,
+      ExclusiveStartKey: cursor ? { pk: cursor } : undefined,
+      FilterExpression: 'attribute_exists(#e.#id)',
+      ProjectionExpression: 'pk, #e.#id, #e.searchName, #e.#aliases, #e.revision, #hidden, reports, reportEpoch',
+      ExpressionAttributeNames: { '#e': 'entry', '#id': 'id', '#aliases': 'aliases', '#hidden': 'hidden' },
+    }));
+    return { profiles: (page.Items ?? []).map(row => profileSummary(row.pk, row)),
+      cursor: page.LastEvaluatedKey?.pk as string | undefined };
+  }
+
+  async reviewProfile(name: string, expected: AdminProfile, action: ReviewAction) {
+    const reset = action !== 'hide';
+    try {
+      await this.db.send(new UpdateCommand({
+        TableName: this.table, Key: { pk: name },
+        ConditionExpression: '#e.#id = :id AND #e.revision = :rev AND ' +
+          (expected.hidden ? '#hidden = :old' : '(attribute_not_exists(#hidden) OR #hidden = :old)') + ' AND ' +
+          (expected.reports ? 'reports = :count' : '(attribute_not_exists(reports) OR reports = :count)') + ' AND ' +
+          (expected.epoch ? 'reportEpoch = :epoch' : '(attribute_not_exists(reportEpoch) OR reportEpoch = :epoch)'),
+        UpdateExpression: 'SET #hidden = :hide' + (reset ? ', reports = :zero, reportEpoch = :next' : ''),
+        ExpressionAttributeNames: { '#e': 'entry', '#id': 'id', '#hidden': 'hidden' },
+        ExpressionAttributeValues: { ':id': expected.id, ':rev': expected.revision, ':old': expected.hidden,
+          ':count': expected.reports, ':epoch': expected.epoch, ':hide': !reset,
+          ...(reset && { ':zero': 0, ':next': expected.epoch + 1 }) },
+      }));
+      return true;
+    } catch (error) {
+      if (error instanceof ConditionalCheckFailedException) return false;
+      throw error;
+    }
   }
 
   async lookup(name: string) {

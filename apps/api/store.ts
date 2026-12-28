@@ -1,3 +1,5 @@
+import type { AdminPage, AdminProfile, ReviewAction } from '../../packages/shared/admin';
+import { blockedName } from '../../packages/shared/moderation';
 import { discoverProfile, profileKeys } from './profile-match';
 import { normalizeName, phraseKey, type Profile } from '../../packages/shared/profile';
 import type { Argument, Side } from '../../packages/shared/debate';
@@ -50,7 +52,17 @@ export interface DebateEntry {
   expiresAt: number;
 }
 
+export function profileSummary(name: string, row: NameRecord): AdminProfile {
+  const entry = row.entry!;
+  return {
+    id: entry.id, name: entry.searchName ?? name, aliases: entry.aliases ?? [], revision: entry.revision,
+    reports: row.reports ?? 0, epoch: row.reportEpoch ?? 0, hidden: !!row.hidden, blocked: blockedName(name),
+  };
+}
+
 export interface Store {
+  adminProfiles(cursor?: string): Promise<AdminPage>;
+  reviewProfile(name: string, expected: AdminProfile, action: ReviewAction): Promise<boolean>;
   profileCandidates(keys: string[]): Promise<Set<string>>;
   debateEntries(now: number): Promise<DebateEntry[]>;
   debate(id: string): Promise<DebateRecord | undefined>;
@@ -121,6 +133,24 @@ export class MemoryStore implements Store {
   private readonly ids = new Map<string, string>();
   private readonly reporters = new Set<string>();
   private readonly rates = new Map<string, { count: number; expires: number }>();
+
+  async adminProfiles(cursor?: string) {
+    const rows = [...this.names].filter(([, row]) => row.entry);
+    const start = cursor ? rows.findIndex(([name]) => name === cursor) + 1 : 0;
+    const page = rows.slice(start, start + 100);
+    return { profiles: page.map(([name, row]) => profileSummary(name, row)),
+      cursor: start + page.length < rows.length ? page.at(-1)?.[0] : undefined };
+  }
+
+  async reviewProfile(name: string, expected: AdminProfile, action: ReviewAction) {
+    const row = this.names.get(name);
+    if (!row?.entry || row.entry.id !== expected.id || row.entry.revision !== expected.revision ||
+        !!row.hidden !== expected.hidden || (row.reports ?? 0) !== expected.reports ||
+        (row.reportEpoch ?? 0) !== expected.epoch) return false;
+    this.names.set(name, { ...row, hidden: action === 'hide',
+      ...(action !== 'hide' && { reports: 0, reportEpoch: expected.epoch + 1 }) });
+    return true;
+  }
 
   async lookup(name: string) { return this.names.get(name); }
   async nameForId(id: string) { return this.ids.get(id); }

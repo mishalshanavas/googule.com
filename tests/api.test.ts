@@ -1152,3 +1152,85 @@ test('missing or malformed icons never block publication or redirect result link
   assert.deepEqual(saved.map((r: {url?: string}) => r.url), ['https://offline.org/test', 'https://broken.org/', undefined, undefined]);
   assert.ok(saved.every((r: {favicon?: string}) => !r.favicon));
 });
+
+test('admin access is opt-in, separate from owner links, and lists only review fields', async () => {
+  const key = createToken();
+  const headers = { 'x-googule-admin-key': key };
+  const list = { action: 'profiles' };
+  assert.equal((await fixture().request('/api/admin', 'POST', list, undefined, headers)).status, 503);
+  const { request, create } = fixture({ adminHash: tokenHash(key) });
+  const { id, editLink } = await (await create('A Sample', { aliases: ['sample keyword'] })).json();
+  const owner = new URLSearchParams(new URL(editLink).hash.slice(1)).get('token')!;
+  const denied: Record<string, string>[] = [{}, { 'x-googule-edit-token': key }, { 'x-googule-admin-key': owner }];
+  for (const auth of denied) {
+    assert.equal((await request('/api/admin', 'POST', list, undefined, auth)).status, 403);
+  }
+  const response = await request('/api/admin', 'POST', list, undefined, headers);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await response.json(), { profiles: [{ id, name: 'A Sample', aliases: ['sample keyword'],
+    revision: 1, reports: 0, epoch: 0, hidden: false, blocked: false }] });
+  assert.equal((await request('/api/edit/' + id, 'GET', undefined, undefined, headers)).status, 200);
+  assert.equal((await request('/api/profile/' + id, 'PUT', { name: 'Updated Name', profile: example, revision: 1 }, undefined, headers)).status, 200);
+  const saved = await (await request('/api/edit/' + id, 'GET', undefined, undefined, { 'x-googule-edit-token': owner })).json();
+  assert.equal(saved.name, 'Updated Name');
+  assert.equal(saved.revision, 2);
+});
+
+test('admin review checks report counts and revisions, hides aliases, and resets reporter eligibility', async () => {
+  const key = createToken();
+  const { create, request } = fixture({ adminHash: tokenHash(key) });
+  const { id } = await (await create('River Lake', { aliases: ['river'] })).json();
+  const admin = (body: object) => request('/api/admin', 'POST', body, undefined, { 'x-googule-admin-key': key });
+  const report = () => request('/api/report', 'POST', { name: 'river', challenge: 'report' });
+  const status = async () => (await (await request('/api/search?q=river')).json()).status;
+  const snapshot = { id, revision: 1, epoch: 0, reports: 0 };
+  await report();
+  assert.equal((await admin({ ...snapshot, action: 'hide' })).status, 409);
+  const clear = await (await admin({ ...snapshot, reports: 1, action: 'clear' })).json();
+  assert.equal(clear.epoch, 1);
+  assert.equal(clear.reports, 0);
+  await report();
+  const row = (await (await admin({ action: 'profiles' })).json()).profiles[0];
+  assert.equal(row.reports, 1);
+  assert.equal((await admin({ ...row, revision: 2, action: 'hide' })).status, 409);
+  assert.equal((await admin({ ...row, action: 'hide' })).status, 200);
+  assert.equal(await status(), 'unavailable');
+  assert.deepEqual(await (await admin({ ...row, action: 'inspect' })).json(), { profile: example, hasPhotos: false });
+  assert.equal((await admin({ ...row, revision: 2, action: 'inspect' })).status, 409);
+  assert.equal(await status(), 'unavailable');
+  assert.equal((await admin({ ...row, action: 'clear' })).status, 409);
+  assert.equal((await admin({ ...row, action: 'restore' })).status, 200);
+  assert.equal(await status(), 'published');
+  assert.equal((await admin({ ...row, action: 'hide' })).status, 409);
+});
+
+test('admin lists only current debates and can end one without its creator token', async () => {
+  const key = createToken();
+  const { request } = fixture({ adminHash: tokenHash(key), debateAI: {
+    async generate() { return argument; }, async matches() { return false; },
+  } });
+  const admin = (body: object) => request('/api/admin', 'POST', body, undefined, { 'x-googule-admin-key': key });
+  const first = stanceRequest(request);
+  const second = stanceRequest(request, 'no');
+  assert.equal((await first.publish()).status, 201);
+  const { debate } = await (await second.publish()).json();
+  assert.deepEqual(await (await admin({ action: 'debates' })).json(),
+    { debates: [{ topic, id: second.id, expiresAt: debate.expiresAt }] });
+  assert.equal((await admin({ action: 'end', id: first.id })).status, 409);
+  assert.equal((await admin({ action: 'end', id: second.id })).status, 200);
+  assert.deepEqual(await (await admin({ action: 'debates' })).json(), { debates: [] });
+  assert.deepEqual(await (await request(second.link)).json(), { status: 'debate-inactive' });
+});
+
+test('admin passwords are independent of owner token format and requests are limited across routes', async () => {
+  const password = 'test';
+  const { request } = fixture({ adminHash: tokenHash(password) });
+  const headers = { 'x-googule-admin-key': password };
+  const list = () => request('/api/admin', 'POST', { action: 'profiles' }, undefined, headers);
+  assert.equal((await list()).status, 200);
+  for (let i = 1; i < 120; i++) {
+    assert.equal((await request('/api/admin', 'POST', {})).status, 403);
+  }
+  assert.equal((await list()).status, 429);
+  assert.equal((await request('/api/edit/11111111-1111-4111-8111-111111111111', 'GET', undefined, undefined, headers)).status, 429);
+});

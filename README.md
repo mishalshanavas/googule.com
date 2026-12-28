@@ -58,6 +58,14 @@ In the staging site, verify both commands with a real OpenAI key and Turnstile. 
 
 Before production cutover, retain an on-demand backup of the live table and copy the published photos from `uploads/photos/` to a timestamped private archive prefix. Verify the backup is available and compare the original and archived objects. Refresh the snapshot after quiescing writes at cutover so profiles created or edited during staging carry over. Enable TTL and grant the production execution role access to the cutover table before updating `PROFILE_TABLE`. Keep `SITE_BUCKET` pointed at the private live bucket so restored photo references resolve. The retained backup and copied objects incur DynamoDB backup and S3 storage charges. [DynamoDB backups](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Backup.Tutorial.html) · [S3 prefix sync](https://docs.aws.amazon.com/cli/latest/reference/s3/sync.html)
 
+## Admin panel
+
+For local use, run `npm run admin:key` once before starting `npm run dev`. Open `/admin` and paste the key from `.local-profile/admin-key.txt`. Reloading signs you out. Restarting the development server resets its in-memory data.
+
+For production, generate a separate key with `npm run admin:key -- --production`. Keep `.local-profile/production-admin-key.txt` private. Configure the server with `ADMIN_TOKEN_HASH` from `.env.admin.production` and allow the execution role to scan the profile table. Access stays disabled without the hash.
+
+Search and filters apply to loaded profiles. Use **Load more profiles** to extend the search. **Review** shows hidden profile text without publishing it. Restoring a profile brings back approved photos and clears reports. Ending a debate is permanent.
+
 ## Moderation
 
 Operators use existing AWS access. Every profile or report-only record is keyed by the normalized name in the `GooguleProfiles` table. Authenticate using the correct account and query in `us-east-1`. For CLI expressions, alias the reserved name `hidden` with `{"#h":"hidden"}`.

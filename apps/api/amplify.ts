@@ -18,11 +18,13 @@ const hosts = [defaultHost, 'googule.com', 'www.googule.com'];
 const services = {
   store: new DynamoStore(config('PROFILE_TABLE')),
   photos: new S3Photos(config('SITE_BUCKET')),
+  adminHash: process.env.ADMIN_TOKEN_HASH,
   ipSecret: config('IP_HASH_SECRET'),
   verify: turnstile(config('TURNSTILE_SECRET'), hosts),
 };
 const apis = new Map(hosts.map(host => [host, buildApi({ ...services, origin: 'https://' + host })]));
 
+const admin = readFileSync(new URL('../apps/web/out/admin/index.html', import.meta.url));
 const search = readFileSync(new URL('../apps/web/out/search/index.html', import.meta.url));
 const create = readFileSync(new URL('../apps/web/out/create/index.html', import.meta.url));
 const edit = readFileSync(new URL('../apps/web/out/edit/index.html', import.meta.url));
@@ -43,6 +45,7 @@ async function handle(req: IncomingMessage) {
   if (!url.pathname.startsWith('/api/')) {
     if (!read) return new Response(null, { status: 405 });
     const page = /^\/search\/?$/.test(url.pathname) ? search
+      : /^\/admin\/?$/.test(url.pathname) ? admin
       : /^\/create\/?$/.test(url.pathname) ? create
       : /^\/edit(?:\/[0-9a-f-]{36})?\/?$/i.test(url.pathname) ? edit : undefined;
     if (!page) return new Response(null, { status: 404 });
