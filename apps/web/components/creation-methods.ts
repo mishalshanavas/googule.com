@@ -1,7 +1,7 @@
 import { FileUp, MessageSquareText, PenLine } from 'lucide-react';
 
 export const creationMethods = [
-  { id: 'ai', label: 'Googule AI', hint: 'Start with a portfolio link or bio', icon: MessageSquareText },
+  { id: 'ai', label: 'Googule AI', hint: 'Recommended for better results', icon: MessageSquareText },
   { id: 'manual', label: 'Write manually', hint: 'Build your results from scratch', icon: PenLine },
   { id: 'import', label: 'Import JSON', hint: 'Open a saved profile draft', icon: FileUp },
 ] as const;

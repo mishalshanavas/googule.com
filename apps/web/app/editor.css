@@ -490,3 +490,26 @@
 @media (max-width: 380px) {
   .profile-editor .profile-tabs button { font-size: 12px; gap: 4px; }
 }
+
+.rail-branch button small {
+  display: block;
+  color: #8fcfc3;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.profile-editor .rail-branch button svg { flex: none; }
+.draft-prompts { margin: 20px 0; }
+.profile-editor .draft-prompts button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 0;
+  text-align: left;
+  color: var(--link);
+  border-bottom: 1px solid var(--line);
+}
+.draft-prompts button:hover { text-decoration: underline; }
+.draft-prompts svg { flex: none; }
+.ai-start svg:first-child { margin-left: 0; color: #8fcfc3; }

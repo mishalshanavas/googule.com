@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { LoaderCircle } from 'lucide-react';
+import { LoaderCircle, Sparkles } from 'lucide-react';
 import type { DraftPreview } from '../../../packages/shared/profile-draft';
 import { write } from './api';
 import { Challenge } from './challenge';
@@ -40,14 +40,14 @@ export function ProfileAssistant({ mode, name, onApply, onBusy, taken }: {
   return <section className="editor-fields">
       <label htmlFor="draft-source">Portfolio link or bio</label>
       <textarea id="draft-source" rows={4} maxLength={6000} value={source} disabled={busy}
-        placeholder="Paste a public link or write a short bio"
+        placeholder="Share your portfolio or describe your work, projects and recent news"
         onChange={event => { setSource(event.target.value); setError(''); }} />
       <p>Add up to three public links. Googule AI looks for photos and may follow two related links. Your bio, links and short page excerpts go to OpenAI.</p>
       <Challenge action="draft" key={attempt} onToken={setChallenge} />
       <div className="editor-actions">
         <button type="button" className="solid" disabled={busy || !challenge || !source.trim() || taken} onClick={prepare}>
           {busy ? <><LoaderCircle className="draft-spinner" size={16}/>Creating profile…</> :
-            'Generate draft'}
+            <><Sparkles size={16}/>Generate with Googule AI</>}
         </button>
       </div>
       {error && <p role="alert">{error}</p>}

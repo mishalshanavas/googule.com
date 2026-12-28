@@ -61,10 +61,10 @@ export function ProfileDashboard({ editing, mode, review, published, disabled, s
         {creating ? <details open>
           <summary><UserPlus/>Create profile<ChevronDown/></summary>
           <div className="rail-branch">
-            {creationMethods.map(({id, label}) => id !== 'import' && <button key={id} type="button"
+            {creationMethods.map(({id, label, hint, icon: Icon}) => id !== 'import' && <button key={id} type="button"
               aria-pressed={!review && mode === id} disabled={disabled}
               onClick={() => { closeDrawer(); select(id); }}>
-              {label}
+              <Icon/><span>{label}{id === 'ai' && <small>{hint}</small>}</span>
             </button>)}
           </div>
         </details> : <a href="/create"><UserPlus/>Create another profile</a>}

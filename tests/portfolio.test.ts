@@ -62,10 +62,23 @@ test('AI receives linked excerpts without expanding web search permissions or re
   process.env.OPENAI_API_KEY = 'test-key';
   try {
     const linkedPages = [{ url: github, excerpt: 'River builds flight simulators for local schools.' }];
+    const result = {
+      name: 'River',
+      panel: {
+        title: 'River', description: 'River builds simulators.', source: 'Portfolio',
+        questions: [{ question: 'What does River build?', answer: 'Flight simulators.' }],
+        relatedSearches: ['River simulator projects'],
+        socialLinks: ['github.com/river', 'github.com/river', 'portfolio.example'],
+      },
+      results: [
+        { title: 'River', snippet: 'Flight simulators', displayUrl: 'github.com/river' },
+        { title: 'Simulator launch', snippet: 'First flight', displayUrl: 'portfolio.example/launch',
+          category: 'news', date: '2026-10-04', featured: true },
+      ],
+    };
     let body: any;
     const draft = await generateDraft(draftInput('River', root), async (_url, options) => {
       body = JSON.parse(String(options?.body));
-      const result = { name: 'River', results: [{ title: 'River', snippet: 'Flight simulators', displayUrl: 'github.com/river' }] };
       return Response.json({ status: 'completed', output: [{ type: 'web_search_call', status: 'completed' },
         { type: 'message', content: [{ text: JSON.stringify(result) }] }] });
     }, async () => ({ linkedPages, photos: Promise.resolve([]) }));
@@ -73,6 +86,14 @@ test('AI receives linked excerpts without expanding web search permissions or re
     assert.deepEqual(body.tools[0].filters.allowed_domains, ['portfolio.example']);
     assert.equal(body.max_tool_calls, 3);
     assert.deepEqual(draft.linkedSources, [github]);
+    assert.deepEqual(draft.panel?.questions, result.panel.questions);
+    assert.deepEqual(draft.panel?.socialLinks, ['github.com/river']);
+    assert.deepEqual(draft.panel?.relatedSearches, result.panel.relatedSearches);
+    assert.equal(draft.panel?.source, 'Portfolio');
+    assert.deepEqual(draft.results[1], result.results[1]);
+    const schema = body.text.format.schema.properties;
+    assert.ok(schema.panel.required.includes('questions'));
+    assert.ok(schema.results.items.required.includes('featured'));
     assert.ok(!JSON.stringify(draft).includes('local schools'));
   } finally {
     if (previous === undefined) delete process.env.OPENAI_API_KEY;

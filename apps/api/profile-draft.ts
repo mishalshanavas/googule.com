@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import { RESULT_CATEGORIES, socialProfile } from '../../packages/shared/profile';
 import type { ProfileDraft } from '../../packages/shared/profile-draft';
 import { blockedText } from '../../packages/shared/moderation';
 import { ApiError, profileInput, record, writeName } from './validation';
@@ -48,9 +49,18 @@ function object(properties: Record<string, unknown>) {
 }
 const schema = object({
   name: text(80),
-  panel: object({ title: text(100), subtitle: text(100), description: text(600),
-    facts: { type: 'array', maxItems: 6, items: object({ label: text(60), value: text(180) }) } }),
-  results: { type: 'array', maxItems: 6, items: object({ title: text(100), snippet: text(320), displayUrl: text(180) }) },
+  panel: object({
+    title: text(100), subtitle: text(100), description: text(600), source: text(180),
+    facts: { type: 'array', maxItems: 6, items: object({ label: text(60), value: text(180) }) },
+    questions: { type: 'array', maxItems: 4, items: object({ question: text(140), answer: text(400) }) },
+    relatedSearches: { type: 'array', maxItems: 6, items: text(80) },
+    socialLinks: { type: 'array', maxItems: 10, items: text(180) },
+  }),
+  results: { type: 'array', maxItems: 10, items: object({
+    title: text(100), snippet: text(320), displayUrl: text(180),
+    category: { type: 'string', enum: ['', ...Object.keys(RESULT_CATEGORIES)] },
+    date: text(10), featured: { type: 'boolean' },
+  }) },
 });
 
 function fitText(value: string, limit: number) {
@@ -62,18 +72,34 @@ function fitText(value: string, limit: number) {
 
 function generatedDraft(data: ProfileDraft) {
   const panel = data.panel;
+  const accounts = new Map<string, string>();
+  for (const address of panel?.socialLinks ?? []) {
+    const account = socialProfile(address);
+    if (account && !accounts.has(account.network)) accounts.set(account.network, address);
+  }
+  const featured = data.results.filter(result => result.featured).slice(0, 2);
+  if (!featured.length) featured.push(...data.results.slice(1, 3));
   return parseDraft({
     name: data.name,
     panel: panel && {
       title: fitText(panel.title, 100),
       subtitle: fitText(panel.subtitle ?? '', 100),
       description: fitText(panel.description, 600),
-      facts: panel.facts?.map(fact => ({ label: fitText(fact.label, 60), value: fitText(fact.value, 180) })),
+      source: fitText(panel.source ?? '', 180),
+      socialLinks: [...accounts.values()],
+      relatedSearches: [...new Set(panel.relatedSearches?.map(term => fitText(term, 80)).filter(Boolean))],
+      questions: panel.questions?.filter(item => item.question.trim() && item.answer.trim()).map(item => ({
+        question: fitText(item.question, 140), answer: fitText(item.answer, 400),
+      })),
+      facts: panel.facts?.filter(fact => fact.label.trim() && fact.value.trim()).map(fact => ({ label: fitText(fact.label, 60), value: fitText(fact.value, 180) })),
     },
     results: data.results.map(item => ({
       title: fitText(item.title, 100),
       snippet: fitText(item.snippet, 320),
       displayUrl: item.displayUrl,
+      category: item.category,
+      date: item.date,
+      featured: featured.includes(item),
     })),
   });
 }
@@ -82,7 +108,9 @@ const roleplayInstructions = `Write a playful, larger-than-life Googule profile.
 
 Make the person the hero of each story. Vary the angles and use concrete details from the supplied material. For example, a person who repairs bikes might become "The neighborhood’s two-wheel whisperer" who "gets a rusty chain singing again." Use bold metaphors and obvious comic exaggeration. Avoid generic compliments, insults and invented claims about real awards, jobs, qualifications, rankings, endorsements or press coverage.
 
-Use the supplied name or infer it from the material. Write a third-person bio up to 600 characters, a subtitle up to 100 characters and up to six facts with labels up to 60 characters and values up to 180. Aim for four to six distinct results when the material supports them. Keep titles under 100 characters and snippets under 320. Each displayUrl opens a real page. Preserve the exact source host, path and required query parameters up to 180 characters. Never invent or truncate URLs. Use profile.example for notes without a source link.
+Use the supplied name or infer it from the material. Write a third-person bio up to 600 characters, a subtitle up to 100 characters and up to six facts with labels up to 60 characters and values up to 180. Put two short standout facts first. Include a short source attribution if known. Write up to four useful questions and concise factual answers, and up to six related search phrases. Include exact public account links for the subject, one per network. Leave unsupported fields as empty strings or arrays. Never guess missing facts, dates, accounts or coverage.
+
+Aim for six to ten distinct results when supported. Lead with the main profile. Mark up to two other highlights featured for the top cards. Classify results by their actual content, using an empty category for general pages. Include up to four genuine news articles as news after the lead, with their publication dates in YYYY-MM-DD if known. Keep facts, dates, Q&A and attributions literal. Keep titles under 100 characters and snippets under 320. Each displayUrl opens a real page. Preserve the exact source host, path and required query parameters up to 180 characters. Never invent or truncate URLs. Use profile.example for notes without a source link.
 
 The optional linkedPages array contains short excerpts from pages linked by a supplied portfolio. Use an excerpt only if the content clearly belongs to the same person. Use its exact domain and path for a relevant result. Skip unrelated people, generic navigation and login screens. Do not follow further links from these excerpts.
 
@@ -95,14 +123,14 @@ export async function generateDraft(input: ReturnType<typeof draftInput>, fetche
   const { photos, linkedPages } = await findSources(input.links).catch(() => ({
     photos: Promise.resolve([]), linkedPages: [],
   }));
-  const unavailable = new ApiError(422, 'There wasn’t enough public information. Paste the bio or portfolio text instead.');
+  const unavailable = new ApiError(422, 'What do you do, and which projects should appear? Add those details to your bio and try again.');
   try {
     const response = await fetcher('https://api.openai.com/v1/responses', {
       method: 'POST', signal: AbortSignal.timeout(25000),
       headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
       body: JSON.stringify({
         model: process.env.OPENAI_PROFILE_MODEL || 'gpt-5.4-mini', store: false, reasoning: { effort: 'none' },
-        max_output_tokens: 2200,
+        max_output_tokens: 4000,
         instructions: roleplayInstructions,
         input: JSON.stringify({ name, source, ...(linkedPages.length && { linkedPages }) }),
         ...(domains.length ? { tools: [{ type: 'web_search', filters: { allowed_domains: domains } }],
@@ -118,6 +146,12 @@ export async function generateDraft(input: ReturnType<typeof draftInput>, fetche
     const message = result.output.find((part: { type: string }) => part.type === 'message');
     const data = JSON.parse(message?.content?.[0]?.text);
     if (!data.results?.length) throw unavailable;
+    data.name = name.trim() || data.name?.trim();
+    if (!data.name) throw new ApiError(422, 'Who is this profile for? Enter a name or topic and try again.');
+    if (data.panel) {
+      data.panel.title ||= data.name;
+      data.panel.description ||= data.results[0].snippet || data.results[0].title;
+    }
     const draft = generatedDraft(data);
     const suggestions = await photos;
     return { ...draft, ...(suggestions.length && { photos: suggestions }),
