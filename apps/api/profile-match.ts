@@ -83,11 +83,15 @@ export async function discoverProfile(store: Store, query: string) {
   const candidates = await Promise.all(ranked.slice(0, 8).map(async candidate => {
     let row = await store.lookup(candidate.name);
     let owner = candidate.name;
-    // A renamed profile keeps its original storage key and report history.
+    // Both renamed profiles and saved keywords point to the original storage key.
     if (row?.phraseOwner && !row.hidden && !row.entry) {
       owner = row.phraseOwner;
       row = await store.lookup(owner);
-      if (row?.entry?.searchName?.toLowerCase() !== candidate.name || blockedName(owner)) return;
+      if (!row?.entry || row.hidden || blockedName(owner)) return;
+      // Only accept keywords that match the whole stripped query and are still
+      // registered on the owner. Never treat a partial first name as an alias.
+      const keyword = candidate.name === plain && row.entry.aliases?.some(alias => phraseKey(alias) === plain);
+      if (!keyword && row.entry.searchName?.toLowerCase() !== candidate.name) return;
     }
     if (!row?.entry || row.hidden) return;
     const profile = row.entry.profile;

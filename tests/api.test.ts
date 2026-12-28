@@ -465,6 +465,18 @@ test('search tags deduplicate the main name and resolve quoted phrases and handl
   }
 });
 
+test('a saved first-name keyword resolves directly and inside questions, without matching unrelated searches', async () => {
+  const { create, request } = fixture();
+  const lookup = async (q: string) => (await request('/api' + searchPath(q) + '&canonical=1')).json();
+  assert.equal((await create('Aaron Thomas', { aliases: ['aaron'] })).status, 201);
+  for (const q of ['aaron', 'Aaron', '"aaron"', 'Who is Aaron?', 'tell me about aaron', 'aaron bio']) {
+    assert.deepEqual(await lookup(q), { status: 'published', canonicalName: 'aaron thomas', profile: example, hasPhoto: false }, q);
+  }
+  for (const q of ['thomas', 'not aaron', 'aaron rodgers', 'aaron weather']) {
+    assert.equal((await lookup(q)).status, 'missing', q);
+  }
+});
+
 test('additional keywords preserve phrases, respect the limit and resolve to the profile', async () => {
   const { request, create } = fixture();
   const name = 'Mishal Shanavas';
