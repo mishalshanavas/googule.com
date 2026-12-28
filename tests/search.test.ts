@@ -8,10 +8,11 @@ import Home from '../apps/web/app/page';
 import { creationMode } from '../apps/web/components/creation-methods';
 import { SearchBox } from '../apps/web/components/brand';
 import { RelatedSearches, ResultCards } from '../apps/web/components/results';
+import { ProfileHighlights } from '../apps/web/components/profile-highlights';
 import { SearchNavigation, searchView, selectResults } from '../apps/web/components/search-navigation';
 import { SearchOverview } from '../apps/web/components/search-overview';
 import { playfulResults } from '../packages/shared/profile-draft';
-import { demoProfiles } from '../packages/shared/demo-profiles';
+import { demoProfiles, sampleName, sampleSearch } from '../packages/shared/demo-profiles';
 import { firstName, searchPath, searchSubmissionPath } from '../packages/shared/profile';
 
 test('the home search form submits only to Googule', () => {
@@ -51,6 +52,28 @@ test('the results search field exposes voice input, image text, and AI Mode', ()
   assert.match(html, /type="button"[^>]*aria-label="Voice input"/);
   assert.match(html, /type="button"[^>]*aria-label="Read text from an image"/);
   assert.match(html, /aria-label="AI Mode" aria-expanded="true" aria-controls="profile-ask"/);
+});
+
+test('the Maple Quill example shares the gallery between the collage and lead feature', () => {
+  const profile = demoProfiles[sampleName];
+  const pictures = ['/portrait', '/fair', '/binding', '/library'];
+  const html = renderToStaticMarkup(createElement(ProfileHighlights, { profile, pictures, label: sampleName }));
+  assert.match(html, /class="photo-mosaic" data-count="3"/);
+  assert.match(html, /class="featured-image" src="\/library"/);
+  assert.equal((html.match(/aria-label="Show photo /g) ?? []).length, 3);
+  const stories = selectResults(profile.results, 'news', false);
+  assert.equal(stories.length, 4);
+  const news = renderToStaticMarkup(createElement(ResultCards, { results: stories, pictures, compact: true }));
+  assert.equal((news.match(/class="result-thumbnail"/g) ?? []).length, 4);
+  assert.doesNotMatch(news, /result-snippet/);
+});
+
+test('example navigation keeps the template separate from a published profile', () => {
+  const html = renderToStaticMarkup(createElement(SearchNavigation, {
+    name: sampleName, basePath: sampleSearch, view: 'news', newest: true,
+  }));
+  assert.match(html, /template=maple-quill&amp;view=news&amp;sort=newest/);
+  assert.doesNotMatch(html, /profile=1/);
 });
 
 test('related searches for Maple Quill stay on Googule', () => {

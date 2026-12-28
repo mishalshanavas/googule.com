@@ -1,4 +1,4 @@
-import { DISPLAY_URL_PATTERN, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PROFILE_BYTES, MAX_RESULTS, isResultCategory, normalizeName, phraseKey, type Profile } from '../../packages/shared/profile';
+import { DISPLAY_URL_PATTERN, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PROFILE_BYTES, MAX_RESULTS, MAX_PHOTOS, socialProfile, isResultCategory, normalizeName, phraseKey, type Profile } from '../../packages/shared/profile';
 import { blockedName, blockedText } from '../../packages/shared/moderation';
 
 export class ApiError extends Error {
@@ -82,6 +82,10 @@ export function profileInput(value: unknown): Profile {
     const label = 'Result ' + (index + 1);
     const result = record(value, label);
     const category = result.category;
+    const thumbnail = result.thumbnail;
+    if (thumbnail !== undefined && (typeof thumbnail !== 'number' || !Number.isInteger(thumbnail) ||
+        thumbnail < 0 || thumbnail >= MAX_PHOTOS)) invalid(label + ' has an invalid photo.');
+    if (result.featured !== undefined && typeof result.featured !== 'boolean') invalid(label + ' has an invalid featured setting.');
     if (category !== undefined && category !== '' && !isResultCategory(category)) invalid(label + ' category is invalid.');
     return {
       title: field(result.title, label + ' title', 100),
@@ -89,8 +93,11 @@ export function profileInput(value: unknown): Profile {
       snippet: field(result.snippet, label + ' snippet', 320, true),
       ...(result.date !== undefined && result.date !== '' ? { date: dateInput(result.date, label + ' date') } : {}),
       ...(category ? { category } : {}),
+      ...(thumbnail !== undefined && { thumbnail }),
+      ...(result.featured === true && { featured: true }),
     };
   });
+  if (results.filter(item => item.featured).length > 2) invalid('Feature up to two results.');
   const profile: Profile = { results };
   if (input.panel !== undefined) {
     const panel = record(input.panel, 'Knowledge panel');
@@ -107,6 +114,30 @@ export function profileInput(value: unknown): Profile {
       description: field(panel.description, 'Panel description', 600, true),
       ...(panel.subtitle !== undefined && panel.subtitle !== '' ? { subtitle: field(panel.subtitle, 'Panel subtitle', 100) } : {}),
     };
+    if (panel.photoCredit) profile.panel.photoCredit = field(panel.photoCredit, 'Photo credit', 80);
+    if (panel.socialLinks !== undefined) {
+      if (!Array.isArray(panel.socialLinks) || panel.socialLinks.length > 10) invalid('Add up to 10 social profiles.');
+      const networks = new Set<string>();
+      profile.panel.socialLinks = panel.socialLinks.map(value => {
+        const address = displayUrl(value, 'Social profile');
+        const link = socialProfile(address);
+        if (!link) invalid('Enter a supported social profile URL including the account name.');
+        if (networks.has(link.network)) invalid('Add only one profile per social network.');
+        networks.add(link.network);
+        return address;
+      });
+    }
+    if (panel.relatedSearches !== undefined) {
+      if (!Array.isArray(panel.relatedSearches) || panel.relatedSearches.length > 6) invalid('Add up to six related searches.');
+      profile.panel.relatedSearches = panel.relatedSearches.map(value => field(value, 'Related search', MAX_NAME_LENGTH));
+    }
+    if (panel.questions !== undefined) {
+      if (!Array.isArray(panel.questions) || panel.questions.length > 6) invalid('Add up to six questions.');
+      profile.panel.questions = panel.questions.map(value => {
+        const item = record(value, 'Question and answer');
+        return { question: field(item.question, 'Question', 140), answer: field(item.answer, 'Answer', 400, true) };
+      });
+    }
   }
   // Enforce the limit on the submitted object as well as on the sanitized representation.
   if (Buffer.byteLength(JSON.stringify(input)) > MAX_PROFILE_BYTES || Buffer.byteLength(JSON.stringify(profile)) > MAX_PROFILE_BYTES) {

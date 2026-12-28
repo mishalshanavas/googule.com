@@ -5,12 +5,16 @@ import { ADMIN_HEADER } from '../../../packages/shared/admin';
 import { DISPLAY_URL_PATTERN, firstName, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PHOTOS, MAX_RESULTS, RESULT_CATEGORIES, normalizeName, profilePath, searchPath, uniqueKeywords, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
 import { copyText, responseData, write } from './api';
 import { Challenge } from './challenge';
-import { KnowledgePanel, ResultCards, resultSite } from './results';
-import { ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Download, Check, ChevronDown, Copy, Eye, ImageIcon, PenLine, Plus, Search, Trash2, X } from 'lucide-react';
+import { KnowledgePanel, QuestionList, RelatedSearches, ResultCards, resultSite } from './results';
+import { ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Download, Check, ChevronDown, Copy, Eye, PenLine, Plus, Search, Trash2, X } from 'lucide-react';
 import { ProfileAssistant } from './profile-assistant';
 import { PlayfulPicker } from './playful-picker';
 import { playfulResults, type DraftPreview, type DraftPhoto } from '../../../packages/shared/profile-draft';
 import { creationMode, type CreationMode } from './creation-methods';
+import { ProfileLinks } from './profile-highlights';
+import { PanelFields, validateSocialLinks } from './panel-fields';
+import { demoProfiles, sampleName } from '../../../packages/shared/demo-profiles';
+import { ProfileTabs, TabPanel, profileTabs, type ProfileSection } from './profile-tabs';
 import { ProfileDashboard } from './profile-dashboard';
 
 const emptyResult: Result = { title: '', displayUrl: '', snippet: '' };
@@ -39,6 +43,15 @@ async function webp(file: File) {
   throw new Error('Could not resize the image to WebP under 100 KB. Try a smaller photo.');
 }
 
+function photoBase64(photo: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1]);
+    reader.onerror = () => reject(new Error('Could not read the photo. Choose it again.'));
+    reader.readAsDataURL(photo);
+  });
+}
+
 function getEditToken(id: string) {
   const token = window.googuleEditToken;
   delete window.googuleEditToken;
@@ -48,11 +61,14 @@ function getEditToken(id: string) {
   } catch { return token ?? ''; }
 }
 
-export function Editor({ editing = false, admin }: {
+export function Editor({ editing = false, admin, examplePhotos }: {
+  examplePhotos?: string[];
   editing?: boolean;
   admin?: { id: string; key: string; back: () => void };
 }) {
-  const [mode, setMode] = useState<CreationMode>(editing ? 'manual' : 'ai');
+  const [mode, setMode] = useState<CreationMode>('manual');
+  const [section, setSection] = useState<ProfileSection>('identity');
+  const nextTab = profileTabs[profileTabs.findIndex(tab => tab.id === section) + 1];
   const [review, setReview] = useState(false);
   const [linkedSources, setLinkedSources] = useState<string[]>([]);
   const [suggestions, setSuggestions] = useState<DraftPhoto[]>([]);
@@ -135,7 +151,12 @@ export function Editor({ editing = false, admin }: {
     if (!editing) {
       const params = new URLSearchParams(location.search);
       setName(firstName(params).slice(0, MAX_NAME_LENGTH));
-      setMode(creationMode(params.get('mode')));
+      setMode(creationMode(params.get('mode') ?? 'manual'));
+      if (examplePhotos && params.get('template') === 'maple-quill') {
+        const controller = new AbortController();
+        void loadExample(examplePhotos, controller.signal);
+        return () => controller.abort();
+      }
       setLoaded(true);
       return;
     }
@@ -171,9 +192,37 @@ export function Editor({ editing = false, admin }: {
       }
     });
     return () => controller.abort();
-  }, [editing, admin?.id, admin?.key]);
+  }, [editing, admin?.id, admin?.key, examplePhotos]);
 
-  function setResult(index: number, key: keyof Result, value: string) {
+  async function loadExample(sources: string[], signal?: AbortSignal) {
+    setProcessing(true);
+    setImportError('');
+    try {
+      const photos = await Promise.all(sources.map(async src => {
+        const response = await fetch(src, { signal });
+        if (!response.ok) throw new Error();
+        return photoBase64(await response.blob());
+      }));
+      if (signal?.aborted) return;
+      setGallery(photos);
+      setName(sampleName);
+      setProfile(demoProfiles[sampleName]);
+      setMode('manual');
+      setActive(-1);
+      setFilter('');
+      setError('');
+      setMessage('Maple Quill is an editable example. Choose an available name before publishing.');
+    } catch {
+      if (!signal?.aborted) setImportError('Could not load the example. Try again.');
+    } finally {
+      if (!signal?.aborted) {
+        setProcessing(false);
+        setLoaded(true);
+      }
+    }
+  }
+
+  function setResult(index: number, key: keyof Result, value: string | number | boolean | undefined) {
     setProfile((current) => ({ ...current, results: current.results.map((result, position) =>
       position === index ? { ...result, [key]: value } : result) }));
   }
@@ -197,6 +246,17 @@ export function Editor({ editing = false, admin }: {
     setMessage('');
   }
 
+  function rearrangePhotos(index: number, makeMain: boolean) {
+    const order = gallery.map((_, i) => i).filter(i => i !== index);
+    if (makeMain) order.unshift(index);
+    changePhotos(order.map(i => gallery[i]));
+    setProfile(current => ({ ...current, results: current.results.map(result => {
+      if (result.thumbnail === undefined) return result;
+      const thumbnail = order.indexOf(result.thumbnail);
+      return { ...result, thumbnail: thumbnail < 0 ? undefined : thumbnail };
+    }) }));
+  }
+
   async function choosePhotos(files: File[]) {
     if (!files.length || processing || busy) return;
     if (gallery.length + files.length > MAX_PHOTOS) {
@@ -207,14 +267,7 @@ export function Editor({ editing = false, admin }: {
     try {
       const next = [...gallery];
       for (const file of files) {
-        const blob = await webp(file);
-        const encoded = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result).split(',')[1]);
-          reader.onerror = () => reject(new Error('Could not read the photo. Choose it again.'));
-          reader.readAsDataURL(blob);
-        });
-        next.push(encoded);
+        next.push(await photoBase64(await webp(file)));
       }
       changePhotos(next);
     } catch (err) { setError((err as Error).message); }
@@ -223,11 +276,19 @@ export function Editor({ editing = false, admin }: {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!manual || tagError || busy) return;
+    if (!manual || busy || processing) return;
+    if (!review && (taken || tagError || !profile.results.length)) {
+      const target = taken || tagError ? 'identity' : 'results';
+      setSection(target);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(
+        taken ? '#profile-name' : tagError ? '#search-tags' : '#results .result-tools button')?.focus());
+      return;
+    }
     if (!review) {
       for (const input of event.currentTarget.querySelectorAll<HTMLInputElement>('input[id^="url-"]')) {
         input.setCustomValidity(DISPLAY_URL_PATTERN.test(input.value.trim()) ? '' : 'Enter a domain or web address.');
       }
+      validateSocialLinks(event.currentTarget);
       const invalid = event.currentTarget.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:invalid, textarea:invalid');
       if (invalid) {
         setFilter('');
@@ -239,7 +300,13 @@ export function Editor({ editing = false, admin }: {
         for (let details = invalid.closest('details'); details; details = details.parentElement?.closest('details') ?? null) {
           details.open = true;
         }
-        invalid.reportValidity();
+        const parent = invalid.closest('[role=tabpanel]');
+        const tab = profileTabs.find(item => item.id === parent?.id);
+        if (tab) setSection(tab.id);
+        requestAnimationFrame(() => {
+          invalid.focus();
+          invalid.reportValidity();
+        });
         return;
       }
       if (!query || taken || processing || !profile.results.length) return;
@@ -339,6 +406,7 @@ export function Editor({ editing = false, admin }: {
   const populated = !!profile.panel || profile.results.some(result => result.title || result.snippet || result.displayUrl || result.date || result.category);
   const panel = profile.panel;
   const facts = panel?.facts ?? [];
+  const featuredCount = profile.results.filter(result => result.featured).length;
   function applyDraft(draft: DraftPreview) {
     if ((populated || gallery.length) && !window.confirm('Replace your current profile and photos with this draft?')) return false;
     setLinkedSources(draft.linkedSources ?? []);
@@ -346,10 +414,12 @@ export function Editor({ editing = false, admin }: {
     setGallery(draft.photos?.length === 1 ? [draft.photos[0].base64] : []);
     setFilter('');
     setGenerated(true);
+    setSection('identity');
     setReview(true);
     setName(draft.name);
     hiddenPanel.current = undefined;
-    setProfile({ results: draft.results, panel: draft.panel });
+    // JSON imports contain text only. A previous gallery index cannot identify a new photo.
+    setProfile({ results: draft.results.map(({ thumbnail, ...result }) => result), panel: draft.panel });
     setMode('manual');
     setActive(-1);
     setError('');
@@ -442,9 +512,9 @@ export function Editor({ editing = false, admin }: {
       {pictures.map((src, index) => <div key={index}>
         <img src={src} alt={'Profile photo ' + (index + 1)} />
         <button type="button" className="delete-photo" aria-label={'Remove photo ' + (index + 1)} disabled={processing || busy}
-          onClick={() => changePhotos(gallery.filter((_, i) => i !== index))}><X size={16}/></button>
+          onClick={() => rearrangePhotos(index, false)}><X size={16}/></button>
         {index === 0 ? <span>Main photo</span> : <button type="button" disabled={processing || busy}
-          onClick={() => changePhotos([gallery[index], ...gallery.filter((_, i) => i !== index)])}>Make main</button>}
+          onClick={() => rearrangePhotos(index, true)}>Make main</button>}
       </div>)}
     </div>}
     {gallery.length < MAX_PHOTOS && suggestions.some(item => !gallery.includes(item.base64)) && <>
@@ -487,6 +557,7 @@ export function Editor({ editing = false, admin }: {
   useEffect(() => { if (showLive) followResult(active); }, [active, showLive]);
 
   function editResult(index: number) {
+    setSection('results');
     setFilter('');
     setActive(index);
     requestAnimationFrame(() => {
@@ -496,10 +567,30 @@ export function Editor({ editing = false, admin }: {
     });
   }
 
+  function togglePanel(enabled: boolean) {
+    if (!enabled) hiddenPanel.current = panel;
+    setProfile({ ...profile, panel: enabled ? hiddenPanel.current ?? { ...emptyPanel, title: name.trim() } : undefined });
+  }
+
+  function switchSection(id: ProfileSection) {
+    setSection(id);
+    setMessage('');
+    requestAnimationFrame(() => {
+      document.getElementById('tab-' + id)?.focus({ preventScroll: true });
+      document.querySelector('.profile-tabs')?.scrollIntoView({ block: 'nearest' });
+      followResult(id === 'results' ? active : -1);
+    });
+  }
+
+  const panelExtras = panel && <>
+    {!!panel.socialLinks?.length && <ProfileLinks profile={profile} />}
+    {!!panel.questions?.length && <QuestionList questions={panel.questions} />}
+    {!!panel.relatedSearches?.length && <RelatedSearches name={name} panel={panel} />}
+  </>;
   const displayName = panel?.title && normalizeName(panel.title) === query ? panel.title : name;
-  return <ProfileDashboard mode={mode} editing={editing} locked={!loaded || (editing && !edit)}
+  return <ProfileDashboard mode={mode} editing={editing}
     published={!!link} review={review} disabled={busy || assisting || processing} importFile={importFile}
-    select={next => { setMode(next); setReview(false); setImportError(''); setError(''); }}>
+    select={next => { setMode(next); setSection('identity'); setReview(false); setImportError(''); setError(''); }}>
       <div className="desk-intro">
         {admin && <button className="outline-action" type="button" disabled={busy || processing} onClick={admin.back}>
           <ArrowLeft size={15}/>Profiles</button>}
@@ -515,8 +606,9 @@ export function Editor({ editing = false, admin }: {
         <div className="editor-row"><h2>Live preview</h2><span>{name.trim()}</span></div>
         <div ref={livePane} className="live-body" tabIndex={0} aria-label="Preview of search results">
           <KnowledgePanel panel={panel} photo={pictures[0]} extraPhotos={pictures.slice(1)} />
-          {populated ? <ResultCards results={profile.results} query={query} onEdit={editResult} /> :
+          {populated ? <ResultCards pictures={pictures} results={profile.results} query={query} onEdit={editResult} /> :
             <p>Enter a result to see how it will appear in search.</p>}
+          {panelExtras}
         </div>
       </aside>}
       {importError && <p role="alert">{importError}</p>}
@@ -551,7 +643,7 @@ export function Editor({ editing = false, admin }: {
         const row = field.closest<HTMLElement>('.result-record');
         if (row) followResult(Number(row.dataset.index));
         else if (field.closest('#identity, #photo, #panel')) followResult(-1);
-      }} inert={busy} aria-busy={busy} onSubmit={save} onChange={() => {
+      }} inert={busy || processing} aria-busy={busy || processing} onSubmit={save} onChange={() => {
         setMessage('');
         setError('');
       }}>
@@ -570,7 +662,8 @@ export function Editor({ editing = false, admin }: {
           </>}
           <KnowledgePanel panel={panel} photo={generated ? undefined : pictures[0]} extraPhotos={generated ? [] : pictures.slice(1)} photoLabel="Profile photo preview" />
           {!generated && (gallery.length > 0 || (publishPhoto && !removal)) && <p>Photos will be public when you {editing ? 'save' : 'publish'}.</p>}
-          <ResultCards results={profile.results} query={query} />
+          <ResultCards pictures={pictures} results={profile.results} query={query} />
+          {panelExtras}
           {!editing && <Challenge key={attempt} action="create" onToken={setChallenge} />}
           {taken && <p role="alert">{availabilityText[status]}</p>}
           {error && <p role="alert">{error}</p>}
@@ -583,7 +676,7 @@ export function Editor({ editing = false, admin }: {
             </button>
           </div>
         </section> : <>
-          {(mode === 'ai' || manual) && <section className="identity" id="identity">
+          {mode === 'ai' && <section className="identity">
             {nameField}
             {tagsField}
           </section>}
@@ -602,84 +695,110 @@ export function Editor({ editing = false, admin }: {
             <ArrowLeft size={16}/>Return to your draft
           </button>}
           {manual && <>
-            <section className="result-fields" id="results">
-              <div className="editor-row result-tools">
-                <h2>Search results <small>{profile.results.length} / {MAX_RESULTS}</small></h2>
-                {profile.results.length > 1 && <label className="result-filter"><Search size={15}/>
-                  <input type="search" placeholder="Filter by title, site or snippet" aria-label="Filter search results"
-                    value={filter} onChange={event => { setFilter(event.target.value); setActive(-1); }}/></label>}
-                <button className="solid" type="button" disabled={profile.results.length >= MAX_RESULTS}
-                  onClick={() => addResult({ ...emptyResult })}><Plus size={16}/>Add result</button>
+            <ProfileTabs active={section} select={switchSection} />
+            <TabPanel id="identity" active={section}>
+              <div className="identity">{nameField}{tagsField}</div>
+              {examplePhotos && !populated && !query && !gallery.length && !aliases.length &&
+                <button type="button" className="example-profile" disabled={processing} onClick={() => loadExample(examplePhotos)}>
+                  <img src={examplePhotos[0]} alt="" />
+                  <span>Try the Maple Quill example<small>Start with four photos, stories and facts</small></span>
+                  <ArrowRight size={16}/>
+                </button>}
+            </TabPanel>
+            <TabPanel id="results" active={section}>
+              <div className="result-fields">
+                <div className="editor-row result-tools">
+                  <h2>Search results <small>{profile.results.length} / {MAX_RESULTS}</small></h2>
+                  {profile.results.length > 1 && <label className="result-filter"><Search size={15}/>
+                    <input type="search" placeholder="Filter by title, site or snippet" aria-label="Filter search results"
+                      value={filter} onChange={event => { setFilter(event.target.value); setActive(-1); }}/></label>}
+                  <button className="solid" type="button" disabled={profile.results.length >= MAX_RESULTS}
+                    onClick={() => addResult({ ...emptyResult })}><Plus size={16}/>Add result</button>
+                </div>
+                {profile.results.length > 0 && <>
+                  <div className="record-columns" aria-hidden="true"><span>Title</span><span>Source</span><span>Category</span><span>Actions</span></div>
+                  {!matching.some(Boolean) && <p role="status">No matching results. <button type="button" onClick={() => setFilter('')}>Clear filter</button></p>}
+                </>}
+                {profile.results.map((result, index) => <div className="result-record" key={index} data-index={index}
+                  hidden={profile.results.length > 1 && !matching[index] && index !== active}>
+                  <details className="result-entry" open={active === index}>
+                  <summary onClick={event => { event.preventDefault(); setActive(active === index ? -1 : index); }}>
+                    <span><ChevronDown size={15}/>{resultSite(result.displayUrl) && <img alt="" width={16} height={16} src={resultSite(result.displayUrl)?.favicon}/>}
+                      <span>{result.title || 'Result ' + (index + 1)}</span></span>
+                    <span>{result.displayUrl.startsWith('playground.example/') ? 'Playful result' : result.displayUrl || '—'}</span>
+                    <span>{result.category ? RESULT_CATEGORIES[result.category] : 'General'}</span>
+                  </summary>
+                  <div className="editor-fields">
+                    <div className="editor-field">
+                      <label htmlFor={'title-' + index}>Title</label>
+                      <input id={'title-' + index} required pattern={/.*\S.*/.source} maxLength={100} placeholder="Page or project title"
+                        value={result.title} onChange={event => setResult(index, 'title', event.target.value)} />
+                    </div>
+                    <div className="editor-field">
+                      <label htmlFor={'url-' + index}>Page URL</label>
+                      <input id={'url-' + index} required maxLength={180} placeholder="Paste the page URL" autoCapitalize="none" spellCheck={false}
+                        value={result.displayUrl} onChange={event => setResult(index, 'displayUrl', event.target.value)} />
+                    </div>
+                    <div className="editor-field">
+                      <label htmlFor={'snippet-' + index}>Snippet</label>
+                      <textarea id={'snippet-' + index} required rows={3} maxLength={320} placeholder="What will people find on this page?"
+                        value={result.snippet} onChange={event => setResult(index, 'snippet', event.target.value)} />
+                    </div>
+                    <div className="editor-pair extra-fields">
+                      <label>Category<select value={result.category ?? ''} onChange={event => setResult(index, 'category', event.target.value)}>
+                          <option value="">General</option>
+                          {Object.entries(RESULT_CATEGORIES).map(([category, label]) => <option key={category} value={category}>{label}</option>)}
+                      </select></label>
+                      <label>Date (optional)<input type="date" value={result.date ?? ''} onChange={event => setResult(index, 'date', event.target.value)} /></label>
+                    </div>
+                    <div className="editor-pair extra-fields">
+                      <label>Thumbnail
+                        <select value={result.thumbnail ?? ''} disabled={!gallery.length}
+                          onChange={event => setResult(index, 'thumbnail', event.target.value === '' ? undefined : Number(event.target.value))}>
+                          <option value="">{gallery.length ? 'No thumbnail' : 'Add photos below first'}</option>
+                          {gallery.map((_, i) => <option key={i} value={i}>Photo {i + 1}{i === 0 ? ' (main)' : ''}</option>)}
+                        </select>
+                      </label>
+                      <label className="option">
+                        <input type="checkbox" checked={!!result.featured} disabled={!result.featured && featuredCount >= 2}
+                          onChange={event => setResult(index, 'featured', event.target.checked || undefined)} />
+                        Feature at top ({featuredCount}/2)
+                      </label>
+                    </div>
+                  </div>
+                  </details>
+                  <div className="result-controls">
+                    <button type="button" aria-label={'Edit result ' + (index + 1)} onClick={() => editResult(index)}><PenLine size={15}/></button>
+                    <button type="button" aria-label="Move result up" disabled={index === 0} onClick={() => moveResult(index, -1)}><ArrowUp size={16}/></button>
+                    <button type="button" aria-label="Move result down" disabled={index === profile.results.length - 1} onClick={() => moveResult(index, 1)}><ArrowDown size={16}/></button>
+                    <button type="button" aria-label="Remove result" onClick={() => {
+                      setProfile({ ...profile, results: profile.results.filter((_, i) => i !== index) });
+                      setActive(-1);
+                      setFilter('');
+                    }}><Trash2 size={16}/></button>
+                  </div>
+                </div>)}
+                {!profile.results.length && <p role="alert">Add at least one search result.</p>}
+                {playfulMenu}
               </div>
-              {profile.results.length > 0 && <>
-                <div className="record-columns" aria-hidden="true"><span>Title</span><span>Source</span><span>Category</span><span>Actions</span></div>
-                {!matching.some(Boolean) && <p role="status">No matching results. <button type="button" onClick={() => setFilter('')}>Clear filter</button></p>}
-              </>}
-              {profile.results.map((result, index) => <div className="result-record" key={index} data-index={index}
-                hidden={profile.results.length > 1 && !matching[index] && index !== active}>
-                <details className="result-entry" open={active === index}>
-                <summary onClick={event => { event.preventDefault(); setActive(active === index ? -1 : index); }}>
-                  <span><ChevronDown size={15}/>{resultSite(result.displayUrl) && <img alt="" width={16} height={16} src={resultSite(result.displayUrl)?.favicon}/>}
-                    <span>{result.title || 'Result ' + (index + 1)}</span></span>
-                  <span>{result.displayUrl.startsWith('playground.example/') ? 'Playful result' : result.displayUrl || '—'}</span>
-                  <span>{result.category ? RESULT_CATEGORIES[result.category] : 'General'}</span>
-                </summary>
-                <div className="editor-fields">
-                  <div className="editor-field">
-                    <label htmlFor={'title-' + index}>Title</label>
-                    <input id={'title-' + index} required pattern={/.*\S.*/.source} maxLength={100} placeholder="Page or project title"
-                      value={result.title} onChange={event => setResult(index, 'title', event.target.value)} />
-                  </div>
-                  <div className="editor-field">
-                    <label htmlFor={'url-' + index}>Page URL</label>
-                    <input id={'url-' + index} required maxLength={180} placeholder="Paste the page URL" autoCapitalize="none" spellCheck={false}
-                      value={result.displayUrl} onChange={event => setResult(index, 'displayUrl', event.target.value)} />
-                  </div>
-                  <div className="editor-field">
-                    <label htmlFor={'snippet-' + index}>Snippet</label>
-                    <textarea id={'snippet-' + index} required rows={3} maxLength={320} placeholder="What will people find on this page?"
-                      value={result.snippet} onChange={event => setResult(index, 'snippet', event.target.value)} />
-                  </div>
-                  <div className="editor-pair extra-fields">
-                    <label>Category<select value={result.category ?? ''} onChange={event => setResult(index, 'category', event.target.value)}>
-                        <option value="">General</option>
-                        {Object.entries(RESULT_CATEGORIES).map(([category, label]) => <option key={category} value={category}>{label}</option>)}
-                    </select></label>
-                    <label>Date (optional)<input type="date" value={result.date ?? ''} onChange={event => setResult(index, 'date', event.target.value)} /></label>
-                  </div>
-                </div>
-                </details>
-                <div className="result-controls">
-                  <button type="button" aria-label={'Edit result ' + (index + 1)} onClick={() => editResult(index)}><PenLine size={15}/></button>
-                  <button type="button" aria-label="Move result up" disabled={index === 0} onClick={() => moveResult(index, -1)}><ArrowUp size={16}/></button>
-                  <button type="button" aria-label="Move result down" disabled={index === profile.results.length - 1} onClick={() => moveResult(index, 1)}><ArrowDown size={16}/></button>
-                  <button type="button" aria-label="Remove result" onClick={() => {
-                    setProfile({ ...profile, results: profile.results.filter((_, i) => i !== index) });
-                    setActive(-1);
-                    setFilter('');
-                  }}><Trash2 size={16}/></button>
-                </div>
-              </div>)}
-              {!profile.results.length && <p role="alert">Add at least one search result.</p>}
-              {playfulMenu}
-            </section>
-            <details id="photo" className="optional-fields">
-              <summary><ImageIcon size={17}/>Photos <span>{gallery.length} / {MAX_PHOTOS}</span><ChevronDown size={16}/></summary>
+            </TabPanel>
+            <TabPanel id="photo" active={section}>
+              <h2>Photos <small>{gallery.length} / {MAX_PHOTOS}</small></h2>
               {photoControls}
-            </details>
-            <details id="panel" className="optional-fields">
-              <summary><Search size={17}/>Knowledge panel <span>{panel ? 'Added' : 'Optional'}</span><ChevronDown size={16}/></summary>
+              {panel && <label>Photo credit (optional)
+                <input value={panel.photoCredit ?? ''} maxLength={80} placeholder="Photographer or source"
+                  onChange={event => setPanel('photoCredit', event.target.value)} />
+              </label>}
+            </TabPanel>
+            <TabPanel id="panel" active={section}>
               <div className="editor-fields">
-                <label className="option"><input type="checkbox" checked={!!panel} onChange={event => {
-                  if (!event.target.checked) hiddenPanel.current = panel;
-                  setProfile({ ...profile, panel: event.target.checked
-                    ? hiddenPanel.current ?? { ...emptyPanel, title: name.trim() } : undefined });
-                }}/>Show a summary beside the results</label>
+                <label className="option"><input type="checkbox" checked={!!panel} onChange={event => togglePanel(event.target.checked)}/>Show a summary beside the results</label>
                 {panel && <>
                   <label>Panel title<input required pattern={/.*\S.*/.source} maxLength={100} value={panel.title} onChange={event => setPanel('title', event.target.value)} /></label>
                   <label>Subtitle (optional)<input maxLength={100} value={panel.subtitle ?? ''} onChange={event => setPanel('subtitle', event.target.value)} /></label>
                   <label>Description<textarea required maxLength={600} rows={3} value={panel.description} onChange={event => setPanel('description', event.target.value)} /></label>
                   <label>Source (optional)<input maxLength={180} value={panel.source ?? ''} onChange={event => setPanel('source', event.target.value)} /></label>
+                  <p>The first two facts appear above the results.</p>
                   {facts.map((fact, index) => <div className="fact-row" key={index}>
                     <input aria-label={'Fact ' + (index + 1) + ' label'} placeholder="Fact name" required pattern={/.*\S.*/.source} maxLength={60}
                       value={fact.label} onChange={event => setPanel('facts', facts.map((item, i) => i === index ? { ...item, label: event.target.value } : item))} />
@@ -690,15 +809,27 @@ export function Editor({ editing = false, admin }: {
                   {facts.length < 10 && <button type="button" onClick={() => setPanel('facts', [...facts, { label: '', value: '' }])}><Plus size={16}/>Add fact</button>}
                 </>}
               </div>
-            </details>
+            </TabPanel>
+            {(['links', 'questions'] as const).map(id => <TabPanel key={id} id={id} active={section}>
+              {panel ? <PanelFields section={id} panel={panel} update={setPanel} /> :
+                <div className="editor-fields">
+                  <p>Set up the About section to add {id === 'links' ? 'social profiles and related searches' : 'questions and answers'}.</p>
+                  <button type="button" className="outline-action" onClick={() => {
+                    togglePanel(true);
+                    switchSection('panel');
+                  }}>Set up About <ArrowRight size={15}/></button>
+                </div>}
+            </TabPanel>)}
             {error && <p role="alert">{error}</p>}
             <p role="status">{message}</p>
             <div className="editor-actions">
               {editing && <a href={publicUrl} target="_blank" rel="noopener noreferrer">View search</a>}
-              <button className={editing ? undefined : 'solid'} type="submit" disabled={taken || !!tagError || processing || !profile.results.length}>
+              <button className={!editing && !nextTab ? 'solid' : undefined} type="submit" disabled={processing}>
                 <Eye size={17}/>{editing ? 'Preview' : 'Review profile'}
               </button>
-              {editing && <button className="solid" type="submit" value="save" disabled={!canSave || !profile.results.length}>
+              {!editing && nextTab && <button type="button" className="solid"
+                onClick={() => switchSection(nextTab.id)}>Next · {nextTab.label}<ArrowRight size={15}/></button>}
+              {editing && <button className="solid" type="submit" value="save" disabled={processing}>
                 {busy ? 'Saving…' : 'Save changes'} <Check size={16}/>
               </button>}
             </div>

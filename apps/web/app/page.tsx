@@ -1,4 +1,4 @@
-import { demoProfiles } from '../../../packages/shared/demo-profiles';
+import { demoProfiles, sampleName, sampleSearch } from '../../../packages/shared/demo-profiles';
 import { profilePath } from '../../../packages/shared/profile';
 import { ChevronDown } from 'lucide-react';
 import { creationMethods } from '../components/creation-methods';
@@ -24,7 +24,7 @@ export default function Home() {
       <SearchBox home />
       {process.env.NODE_ENV === 'development' && <nav className="demo-profiles" aria-label="Demo profiles">
         <span>Try a demo</span>
-        {Object.keys(demoProfiles).map((name) => <a key={name} href={profilePath(name)}>{name}</a>)}
+        {Object.keys(demoProfiles).map((name) => <a key={name} href={name === sampleName ? sampleSearch : profilePath(name)}>{name}</a>)}
       </nav>}
     </div>
   </main>;
