@@ -23,19 +23,30 @@ export function isResultCategory(value: unknown): value is ResultCategory {
   return typeof value === 'string' && Object.hasOwn(RESULT_CATEGORIES, value);
 }
 
-// Derive the destination from the visible address, including for older profiles.
-export function resultDestination(address: string) {
-  const text = address.trim();
-  if (!DISPLAY_URL_PATTERN.test(text) || /[\\\p{Cc}\p{Cf}]/u.test(text)) return;
+const numericHost = /^\d+\.\d+\.\d+\.\d+$/;
+function displayAddress(text: string) {
+  if (!DISPLAY_URL_PATTERN.test(text) || /[\\\p{Cc}\p{Cf}\p{Cs}]/u.test(text)) return;
+  const authority = text.replace(/^https?:\/\//i, '').split(/[/?#]/)[0];
+  if (authority.includes('%') || authority.endsWith(':')) return;
+  let url: URL;
   try {
-    const url = new URL(/^https?:\/\//i.test(text) ? text : 'https://' + text);
-    const host = url.hostname.replace(/\.$/, '');
-    if (url.username || url.password || !/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/i.test(host) ||
-        /\.(example|invalid|test|local|localhost|internal|onion)$/i.test(host)) return;
-    return url;
+    url = new URL(/^https?:\/\//i.test(text) ? text : 'https://' + text);
   } catch {
     return;
   }
+  if (url.username || url.password || url.port === '0') return;
+  // Numeric addresses can be displayed as illustrative text but never linked.
+  if (numericHost.test(url.hostname)) return url;
+  const labels = url.hostname.split('.');
+  if (url.hostname.length > 253 || labels.length < 2 || !/^[a-z]/i.test(labels.at(-1)!) ||
+      labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))) return;
+  return url;
+}
+
+// Derive the destination from the visible address, including for older profiles.
+export function resultDestination(address: string) {
+  const url = displayAddress(address.trim());
+  if (url && !numericHost.test(url.hostname) && !/\.(example|invalid|test|local|localhost|internal|onion)$/i.test(url.hostname)) return url;
 }
 
 const networks = new Map([
@@ -46,9 +57,20 @@ const networks = new Map([
 
 export function socialProfile(address: string) {
   const url = resultDestination(address);
-  if (!url || url.pathname === '/') return;
-  const network = networks.get(url.hostname.replace(/^(www|m)\./, ''));
-  if (network) return { network, href: url.href };
+  if (!url || url.port) return;
+  const host = url.hostname.replace(/^(www|m)\./, '');
+  const network = networks.get(/^[a-z]{2}\.linkedin\.com$/.test(host) ? 'linkedin.com' : host);
+  const path = url.pathname.replace(/\/+$/, '');
+  if (!network || !path || /^\/(?:login|logout|signup|settings|share|search|explore|home|intent|watch|reels?|stories|p|groups|events|marketplace|shorts|feed|notifications|messages)$/i.test(path)) return;
+  const account = network === 'LinkedIn' ? /^\/(?:in|company|school|showcase)\/[^/]+$/i
+    : network === 'YouTube' ? /^\/(?:@[^/]+|(?:channel|c|user)\/[^/]+)$/i
+    : network === 'Bluesky' ? /^\/profile\/[^/]+$/i
+    : network === 'TikTok' || network === 'Threads' ? /^\/@[^/]+$/
+    : network === 'X' ? /^\/\w{1,15}$/
+    : network === 'GitHub' ? /^\/[a-z0-9-]{1,39}$/i : /^\/[^/]+$/;
+  if (!account.test(path) || /%(?:20|2f|5c)/i.test(path)) return;
+  if (network === 'Facebook' && path === '/profile.php' && !/^\d+$/.test(url.searchParams.get('id') ?? '')) return;
+  return { network, href: url.href };
 }
 
 export interface Result {
@@ -90,6 +112,7 @@ export type Lookup =
   | { status: 'missing' | 'unavailable' };
 
 export interface EditProfile {
+  delegated?: boolean;
   id: string;
   name: string;
   aliases?: string[];
@@ -105,7 +128,7 @@ export function normalizeName(name: string) {
 }
 
 export function searchTags(text: string, name: string) {
-  return uniqueKeywords(Array.from(text.matchAll(/"([^"]*)"|[^\s,"]+/gu), match => match[1] ?? match[0]), name);
+  return uniqueKeywords(Array.from(text.matchAll(/"((?:[^"]|"")*)"|[^\s,"]+/gu), match => match[1]?.replaceAll('""', '"') ?? match[0]), name);
 }
 
 export function uniqueKeywords(values: string[], name: string) {
@@ -122,7 +145,7 @@ export function uniqueKeywords(values: string[], name: string) {
 }
 
 export function formatSearchTags(tags: string[]) {
-  return tags.map(tag => /[\s,]/u.test(tag) ? '"' + tag + '"' : tag).join(' ');
+  return tags.map(tag => /[\s,"]/u.test(tag) ? '"' + tag.replaceAll('"', '""') + '"' : tag).join(' ');
 }
 
 // Keep word order and negation. Only simplify common question forms, articles and plurals.
@@ -172,7 +195,15 @@ export function searchSubmissionPath(query: string) {
 
 // Leave room for a 1 MB base64 photo alongside the standard profile payload.
 export function requestLimit(path: string) {
-  // Draft text may use four UTF-8 bytes per character, or contain escaped JSON.
-  if (path === '/api/profile-draft') return 32 * 1024;
+  // A 32 KiB imported JSON file can double in size inside the request envelope.
+  if (path === '/api/profile-draft') return 66 * 1024;
   return /^\/api\/profile(?:\/[a-f0-9-]{36})?$/.test(path) ? 1_350_000 : 16 * 1024;
+}
+
+export function validDisplayUrl(text: string) {
+  return !!displayAddress(text);
+}
+
+export function validSearchPhrase(name: string, limit = MAX_NAME_LENGTH) {
+  return !name.trimStart().startsWith('#') && name.length <= limit && /[\p{L}\p{N}]/u.test(name) && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(name);
 }

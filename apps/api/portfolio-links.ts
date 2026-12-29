@@ -16,9 +16,14 @@ const profiles = new Map([
 ]);
 const reserved = /^\/(?:share|intent|login|logout|register|signup|settings|about|explore|topics|marketplace|pricing|features|home|search|notifications|messages|privacy|terms|contact|support|help|orgs|sponsors|enterprise|business|blog|reels|stories|p)$/i;
 const portfolio = /^\/(?:about(?:-me)?|bio|experience|resume|cv|(?:projects?|work|portfolio|publications|writing|blog)(?:\/[\w-]+)?)(?:\.html?)?$/i;
-const host = (url: URL) => url.hostname.replace(/^www\./, '');
+const host = (url: URL) => url.hostname.replace(/^www\./, '')
+  .replace(/^[a-z]{2}\.linkedin\.com$/, 'linkedin.com').replace(/^mobile\.twitter\.com$/, 'twitter.com');
 const path = (url: URL) => url.pathname.replace(/\/+$/, '');
-const identity = (url: URL) => host(url) + path(url).toLowerCase();
+const identity = (url: URL) => {
+  const domain = host(url);
+  if (!profiles.has(domain)) return domain + path(url);
+  return (domain === 'twitter.com' ? 'x.com' : domain) + path(url).toLowerCase();
+};
 
 export function portfolioLinks(pages: { url: URL; links: string[] }[], originals: string[]) {
   const seen = new Set([...originals.map(link => identity(new URL(link))), ...pages.map(page => identity(page.url))]);
@@ -63,9 +68,11 @@ export function pageExcerpt(html: string) {
     if ('tagName' in node) {
       const attr = (key: string) => node.attrs.find(a => a.name === key)?.value;
       if (/^(script|style|nav|footer|form|noscript|svg|aside|iframe)$/.test(node.tagName) ||
-        attr('hidden') !== undefined || attr('aria-hidden') === 'true') continue;
+        attr('hidden') !== undefined || attr('aria-hidden')?.toLowerCase() === 'true' ||
+        /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attr('style') ?? '')) continue;
       if (node.tagName === 'meta' && /^(?:description|og:description|og:title)$/i.test(attr('property') ?? attr('name') ?? '')) {
-        if (metadata.size < 4) metadata.add((attr('content') ?? '').slice(0, 350));
+        const content = attr('content')?.trim();
+        if (content && metadata.size < 4) metadata.add(content.slice(0, 350));
       }
     }
     if ('value' in node && node.nodeName === '#text') {
@@ -76,8 +83,11 @@ export function pageExcerpt(html: string) {
       for (let i = node.childNodes.length - 1; i >= 0; i--) stack.push(node.childNodes[i]);
     }
   }
+  const interstitial = /^(?:sign in|access denied|just a moment|verify you are human|log in|security check)\b/i;
+  if (interstitial.test(text[0] ?? '')) return '';
   const excerpt = [...new Set([...metadata, ...text])].join(' ').replace(/\S+@\S+\.\S+/gu, '')
-    .replace(/\+?\d[\d ().-]{7,}\d/g, '').replace(/\s+/gu, ' ').trim().slice(0, 1200);
+    .replace(/\+?\d[\d ().-]{7,}\d/g, match => /^\d{4}-\d{2}-\d{2}$/.test(match) ? match : '')
+    .replace(/\s+/gu, ' ').trim().slice(0, 1200).replace(/[\uD800-\uDBFF]$/, '');
   return excerpt.length >= 24 && !blockedText(excerpt) &&
-    !/^(?:sign in|access denied|just a moment|verify you are human|log in|security check)/i.test(excerpt) ? excerpt : '';
+    !interstitial.test(excerpt) ? excerpt : '';
 }

@@ -545,15 +545,21 @@ test('Turnstile rejects expired, invalid and wrong-action challenges', async () 
   assert.equal((await create()).status, 201);
 });
 
-test('rate limits are atomic, are scoped to verified IP and return a retry time', async () => {
+test('verified profile creation has no hourly cap', async () => {
+  const { create } = fixture();
+  const responses = await Promise.all(Array.from({ length: 5 }, (_, index) => create('name ' + index)));
+  assert.deepEqual(responses.map(response => response.status), [201, 201, 201, 201, 201]);
+});
+
+test('report limits are atomic, are scoped to verified IP and return a retry time', async () => {
   const { request } = fixture();
-  const requests = Array.from({ length: 5 }, (_, index) =>
-    request('/api/profile', 'POST', { name: 'name ' + index, profile: example, challenge: 'create' }, '192.0.2.10', {
+  const requests = Array.from({ length: 12 }, (_, index) =>
+    request('/api/report', 'POST', { name: 'name ' + index, challenge: 'report' }, '192.0.2.10', {
       'x-googule-viewer-ip': '198.51.100.' + index, 'x-forwarded-for': '198.51.100.' + index,
     }));
   const responses = await Promise.all(requests);
-  assert.equal(responses.filter(({ status }) => status === 201).length, 3);
-  for (const response of responses.filter(({ status }) => status !== 201)) {
+  assert.equal(responses.filter(({ status }) => status === 200).length, 10);
+  for (const response of responses.filter(({ status }) => status !== 200)) {
     assert.equal(response.status, 429);
     assert.ok(Number(response.headers.get('retry-after')) > 0);
   }
@@ -961,13 +967,14 @@ test('draft requests accept the advertised 6000 characters in multibyte text', a
 
 test('hourly limits reset on the boundary using the same clock as retry-after', async () => {
   let time = Date.UTC(2025, 0, 1, 10, 59, 58);
-  const { create } = fixture({ now: () => time });
-  for (const name of ['one', 'two', 'three']) assert.equal((await create(name)).status, 201);
-  const limited = await create('four');
+  const { request } = fixture({ now: () => time });
+  const report = (name: string) => request('/api/report', 'POST', { name, challenge: 'report' });
+  for (let i = 0; i < 10; i++) assert.equal((await report('name ' + i)).status, 200);
+  const limited = await report('another name');
   assert.equal(limited.status, 429);
   assert.equal(limited.headers.get('retry-after'), '2');
   time += 2000;
-  assert.equal((await create('four')).status, 201);
+  assert.equal((await report('another name')).status, 200);
 });
 
 test('saved searches skip the model and exact debates skip profile discovery', async () => {
@@ -1179,6 +1186,31 @@ test('admin access is opt-in, separate from owner links, and lists only review f
   assert.equal(saved.revision, 2);
 });
 
+test('admin deletion removes a hidden profile and its photos and protects a replacement from stale edits', async () => {
+  const key = createToken();
+  const { create, request, store, photos } = fixture({ adminHash: tokenHash(key) });
+  const admin = (body: object) => request('/api/admin', 'POST', body, undefined, { 'x-googule-admin-key': key });
+  const name = 'river lake';
+  const { id } = await (await create(name, { aliases: ['river'] })).json();
+  const original = (await store.lookup(name))!.entry!;
+  const main = await photos.save(Buffer.from('main'));
+  const extra = await photos.save(Buffer.from('extra'));
+  const entry = { ...original, revision: 2, photo: { key: main, extraKeys: [extra], state: 'approved' as const } };
+  assert.ok(await store.update(name, original, entry));
+  const snapshot = { id, revision: 2, reports: 0, epoch: 0 };
+  assert.equal((await admin({ ...snapshot, action: 'hide' })).status, 200);
+  assert.equal((await admin({ action: 'delete', id, revision: 1 })).status, 409);
+  assert.equal((await request('/api/admin', 'POST', { action: 'delete', id, revision: 2 })).status, 403);
+  assert.equal((await admin({ action: 'delete', id, revision: 2 })).status, 200);
+  assert.equal(await store.nameForId(id), undefined);
+  assert.equal(await photos.fetch(main), undefined);
+  assert.equal(await photos.fetch(extra), undefined);
+  assert.deepEqual((await (await admin({ action: 'profiles' })).json()).profiles, []);
+  assert.equal((await create(name, { aliases: ['river'] })).status, 201);
+  assert.equal(await store.update(name, original, entry), false);
+  assert.equal((await admin({ action: 'delete', id, revision: 2 })).status, 404);
+});
+
 test('admin review checks report counts and revisions, hides aliases, and resets reporter eligibility', async () => {
   const key = createToken();
   const { create, request } = fixture({ adminHash: tokenHash(key) });
@@ -1238,6 +1270,32 @@ test('admin passwords are independent of owner token format and requests are lim
   assert.equal((await request('/api/edit/11111111-1111-4111-8111-111111111111', 'GET', undefined, undefined, headers)).status, 429);
 });
 
+test('shared edits are scoped, replaceable, revocable and expire independently of owner access', async () => {
+  const key = createToken();
+  let time = Date.now();
+  const { create, request } = fixture({ adminHash: tokenHash(key), now: () => time });
+  const { id, editLink } = await (await create()).json();
+  const other = await (await create('Another Name')).json();
+  const admin = (action: string, revision: number) => request('/api/admin', 'POST', { action, id, revision },
+    undefined, { 'x-googule-admin-key': key });
+  const headers = (url: string) => ({ 'x-googule-edit-token': new URL(url).hash.slice(7) });
+  const read = (url: string, target = id) => request('/api/edit/' + target, 'GET', undefined, undefined, headers(url));
+  const first = await (await admin('share', 1)).json();
+  assert.equal((await read(first.editLink, other.id)).status, 403);
+  assert.equal((await read(first.editLink)).status, 200);
+  assert.equal((await admin('share', 1)).status, 409);
+  assert.equal((await request('/api/profile/' + id, 'PUT', { profile: example, revision: 2 }, undefined, headers(first.editLink))).status, 200);
+  const second = await (await admin('share', 3)).json();
+  assert.equal((await read(first.editLink)).status, 403);
+  assert.equal((await read(second.editLink)).status, 200);
+  assert.equal((await admin('revoke', 4)).status, 200);
+  assert.equal((await read(second.editLink)).status, 403);
+  const third = await (await admin('share', 5)).json();
+  time += 7 * 86_400_000;
+  assert.equal((await read(third.editLink)).status, 403);
+  assert.equal((await read(editLink)).status, 200);
+});
+
 test('profile highlights and panel fields round-trip and reject unavailable photos or invalid links', async () => {
   const { create, request } = fixture();
   const panel = { title: 'Lake Studio', description: 'Artist workshop', socialLinks: ['github.com/lake-studio'],
@@ -1256,4 +1314,181 @@ test('profile highlights and panel fields round-trip and reject unavailable phot
   assert.equal((await request('/api/profile/' + id, 'PUT', { revision: 1, profile, gallery: [] }, undefined, headers)).status, 400);
   const lookup = await (await request('/api/search?q=lake+studio')).json();
   assert.deepEqual(lookup.profile, profile);
+});
+
+test('malformed UTF-8 cannot silently change an imported name', async () => {
+  const { handle } = fixture();
+  const body = Buffer.concat([Buffer.from('{"name":"River'), Buffer.from([255]),
+    Buffer.from('","challenge":"create","profile":' + JSON.stringify(example) + '}')]);
+  const response = await handle(new Request(origin + '/api/profile', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body,
+  }), '192.0.2.1');
+  assert.equal(response.status, 400);
+});
+
+test('the advertised file size limit excludes JSON transport escaping', async () => {
+  const { request } = fixture();
+  const data = JSON.stringify({ name: 'River', ...example }).padEnd(32768, '\n');
+  assert.equal((await request('/api/profile-draft', 'POST', { import: data })).status, 200);
+  assert.equal((await request('/api/profile-draft', 'POST', { import: data + ' ' })).status, 413);
+});
+
+test('non-string imports cannot fall through to paid drafting', async () => {
+  let calls = 0;
+  const { request } = fixture({ draftAI: async () => { calls++; return { name: 'River', ...example }; } });
+  const response = await request('/api/profile-draft', 'POST', {
+    import: {}, name: 'River', source: 'A sufficiently descriptive public bio', challenge: 'draft',
+  });
+  assert.equal(calls, 0);
+  assert.equal(response.status, 400);
+});
+
+test('a reserved keyword cannot receive an upload grant', async () => {
+  const { request, create } = fixture();
+  await create('River', { aliases: ['waterway'] });
+  assert.equal((await request('/api/upload-url', 'POST', {
+    name: 'waterway', type: 'image/webp', size: 1200, challenge: 'upload',
+  })).status, 409);
+});
+
+test('profile creation checks the reserved phrase form before claiming it', async () => {
+  const { create } = fixture();
+  assert.equal((await create('taylor is swift')).status, 422);
+});
+
+test('null aliases cannot silently preserve previously saved keywords', async () => {
+  const { request, create } = fixture();
+  const { id, editLink } = await (await create('River', { aliases: ['lake'] })).json();
+  const response = await request('/api/profile/' + id, 'PUT', { profile: example, aliases: null, revision: 1 },
+    undefined, { 'x-googule-edit-token': new URL(editLink).hash.slice(7) });
+  assert.equal(response.status, 400);
+});
+
+test('legacy destinations and remote icons cannot override a fictional address', async () => {
+  const { store, request } = fixture();
+  const result = { ...example.results[0], url: 'https://other.org/', favicon: 'https://other.org/icon' };
+  await store.create('river', { id: randomUUID(), revision: 1, tokenHash: tokenHash(createToken()), profile: { results: [result] } });
+  assert.deepEqual((await (await request('/api/profile?q=river')).json()).profile.results, example.results);
+});
+
+test('a shared link expiring during icon processing cannot commit changes', async () => {
+  let time = 100;
+  const { request, store } = fixture({ now: () => time, iconRequest: async () => {
+    time = 200;
+    return new Response(null, { status: 404 });
+  } });
+  const id = randomUUID();
+  const token = createToken();
+  await store.create('river', { id, revision: 1, profile: example, tokenHash: tokenHash(createToken()),
+    sharedHash: tokenHash(token), sharedUntil: 200 });
+  const response = await request('/api/profile/' + id, 'PUT', {
+    revision: 1, profile: { results: [{ ...example.results[0], displayUrl: 'river.org' }] },
+  }, undefined, { 'x-googule-edit-token': token });
+  assert.equal(response.status, 403);
+  assert.equal((await store.lookup('river'))?.entry?.revision, 1);
+});
+
+test('conflicting publish and remove operations leave the pending photo intact', async () => {
+  const { request, store } = fixture();
+  const id = randomUUID();
+  const token = createToken();
+  await store.create('river', { id, revision: 1, profile: example, tokenHash: tokenHash(token),
+    photo: { key: 'private', state: 'pending' } });
+  const response = await request('/api/profile/' + id, 'PUT', {
+    revision: 1, profile: example, publishPhoto: true, removePhoto: true,
+  }, undefined, { 'x-googule-edit-token': token });
+  assert.equal(response.status, 400);
+  assert.equal((await store.lookup('river'))?.entry?.photo?.key, 'private');
+});
+
+test('photo action flags must be booleans', async () => {
+  assert.equal((await fixture().create('river', { removePhoto: 'false' })).status, 400);
+});
+
+test('publishing without a pending photo cannot falsely report success', async () => {
+  assert.equal((await fixture().create('river', { publishPhoto: true })).status, 400);
+});
+
+test('replacing a pending cover does not publish private secondary photos', async () => {
+  const { request, store, photos } = fixture();
+  const id = randomUUID();
+  const token = createToken();
+  const image = await sharp({ create: { width: 3, height: 3, channels: 3, background: 'blue' } }).png().toBuffer();
+  const secondary = await photos.save(image);
+  await store.create('river', { id, revision: 1, profile: example, tokenHash: tokenHash(token),
+    photo: { key: 'cover', state: 'pending', extraKeys: [secondary] } });
+  const response = await request('/api/profile/' + id, 'PUT', {
+    revision: 1, profile: example, photoBase64: image.toString('base64'),
+  }, undefined, { 'x-googule-edit-token': token });
+  assert.equal(response.status, 200);
+  assert.equal((await request('/api/photo?q=river&index=1')).status, 404);
+  assert.equal(await photos.fetch(secondary), undefined);
+});
+
+test('memory store restores discovery buckets when a legacy profile is saved', async () => {
+  const { store, request } = fixture();
+  const entry = { id: randomUUID(), revision: 1, profile: example, tokenHash: tokenHash(createToken()) };
+  store.names.set('river stone', { entry });
+  await store.update('river stone', entry, { ...entry, revision: 2 });
+  assert.equal((await (await request('/api/search?q=stone+river')).json()).status, 'published');
+});
+
+test('hidden status takes precedence over duplicate reports in both stores', async () => {
+  const store = new MemoryStore();
+  for (const viewer of ['first', 'second', 'third']) await store.report('river', viewer);
+  assert.equal(await store.report('river', 'first'), 'hidden');
+});
+
+test('saved answers can corroborate a partial name search', async () => {
+  const { create, request } = fixture();
+  const panel = { ...example.panel, title: 'River Stone', questions: [{ question: 'Where?', answer: 'Helsinki' }] };
+  await create('River Stone', { profile: { ...example, panel } });
+  assert.equal((await (await request('/api/search?q=river+helsinki')).json()).status, 'published');
+});
+
+test('corroborating details cannot substitute a different product number', async () => {
+  const { create, request } = fixture();
+  await create('River 42', { profile: { ...example, panel: { title: 'River 42', description: 'Replaced River 41' } } });
+  assert.equal((await (await request('/api/search?q=river+41')).json()).status, 'missing');
+});
+
+test('full-width question punctuation still finds exact debate topics without a model', async () => {
+  const { request } = fixture({ debateAI: { async generate() { return argument; }, async matches() { return false; } } });
+  await stanceRequest(request).publish();
+  assert.equal((await (await request('/api' + searchPath(topic + '？'))).json()).status, 'debate');
+});
+
+test('a negative color claim cannot imply that an arbitrary alternative is true', async () => {
+  const { request } = fixture({ debateAI: { async generate() { return argument; }, async matches() { return 'opposite'; } } });
+  await stanceRequest(request, 'no').publish({ topic: 'sky is green' });
+  assert.equal((await (await request('/api/search?q=is+the+sky+red')).json()).status, 'missing');
+});
+
+const headlines = (page: number) => Array.from({ length: 6 }, (_, i) => ({ title: 'Story ' + page + '-' + i, snippet: 'Details' }));
+
+test('a repeated first debate page is rejected and may be retried', async () => {
+  let page = 1;
+  const { request } = fixture({ debateAI: {
+    async generate() { return { ...argument, stories: headlines(1) }; },
+    async matches() { return false; }, async more() { return headlines(page++); },
+  } });
+  const debate = stanceRequest(request);
+  await debate.publish();
+  const next = () => request('/api/stances/' + debate.id + '?page=2', 'POST', {});
+  assert.equal((await next()).status, 503);
+  assert.equal((await next()).status, 200);
+});
+
+test('cached debate continuation remains readable when generation is offline', async () => {
+  const store = new MemoryStore();
+  const { request } = fixture({ store, debateAI: {
+    async generate() { return { ...argument, stories: headlines(1) }; },
+    async matches() { return false; }, async more() { return headlines(2); },
+  } });
+  const debate = stanceRequest(request);
+  await debate.publish();
+  const path = '/api/stances/' + debate.id + '?page=2';
+  await request(path, 'POST', {});
+  const offline = fixture({ store, debateAI: { async generate() { return argument; }, async matches() { return false; } } });
+  assert.deepEqual(await (await offline.request(path, 'POST', {})).json(), { stories: headlines(2) });
 });

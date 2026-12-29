@@ -10,20 +10,26 @@ export interface DebateAI {
 
 function validLine(value: unknown, limit: number): value is string {
   return typeof value === 'string' && !!value.trim() && value.length <= limit &&
-    !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(value) && !blockedText(value);
+    !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value) && !blockedText(value);
 }
 
 export function validateArgument(value: Argument): Argument {
-  if (!validLine(value?.opening, 500) || !Array.isArray(value.points) || value.points.length > 3 ||
-      !value.points.every(point => validLine(point, 300))) {
+  if (!validLine(value?.opening, 500) || /https?:|www\./i.test(value.opening) || !Array.isArray(value.points) || value.points.length > 3 ||
+      !value.points.every(point => validLine(point, 300) && !/https?:|www\./i.test(point))) {
     throw new Error('Invalid debate argument');
   }
   const argument: Argument = { opening: value.opening.trim(), points: value.points.map(point => point.trim()) };
   if (Array.isArray(value.stories)) {
+    const titles = new Set<string>();
     argument.stories = value.stories.filter(story =>
       validLine(story?.title, 110) && validLine(story.snippet, 300) &&
       !/https?:|www\./i.test(story.title + story.snippet)
-    ).slice(0, STORIES_PER_PAGE).map(({ title, snippet, question }) => ({
+    ).filter(story => {
+      const title = story.title.trim().toLowerCase();
+      if (titles.has(title)) return false;
+      titles.add(title);
+      return true;
+    }).slice(0, STORIES_PER_PAGE).map(({ title, snippet, question }) => ({
       title: title.trim(), snippet: snippet.trim(),
       ...(validLine(question, 140) && !/https?:|www\./i.test(question) ? { question: question.trim() } : {}),
     }));

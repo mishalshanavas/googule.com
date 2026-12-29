@@ -1,6 +1,7 @@
 import { Star, ChevronDown, EllipsisVertical, Globe, Search, X } from 'lucide-react';
 import { useId, useState } from 'react';
-import { MAX_NAME_LENGTH, resultDestination, searchPath, type Panel, type PanelFact, type Profile, type Result } from '../../../packages/shared/profile';
+import { MAX_QUERY_LENGTH } from '../../../packages/shared/debate';
+import { normalizeName, validSearchPhrase, resultDestination, searchPath, type Panel, type PanelFact, type Profile, type Result } from '../../../packages/shared/profile';
 
 const referenceNames = new Map([
   ['en.wikipedia.org', 'Wikipedia'],
@@ -82,7 +83,7 @@ function highlightTerms(text: string, terms: Set<string>) {
     terms.has(part.toLowerCase()) ? <strong key={index}>{part}</strong> : part);
 }
 
-export function ResultCards({ results, start = 0, query = '', pictures = [], compact = false, onEdit }: { results: Result[]; compact?: boolean; pictures?: string[]; start?: number; query?: string; onEdit?: (index: number) => void }) {
+export function ResultCards({ results, start = 0, query = '', pictures = [], compact = false, onEdit, originalResults }: { results: Result[]; originalResults?: Result[]; compact?: boolean; pictures?: string[]; start?: number; query?: string; onEdit?: (index: number) => void }) {
   const terms = new Set(query.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu));
   return <ol className="result-list" start={start + 1}>
     {results.map((result, index) => {
@@ -90,8 +91,9 @@ export function ResultCards({ results, start = 0, query = '', pictures = [], com
       const thumbnail = result.thumbnail === undefined ? undefined : pictures[result.thumbnail];
       const date = result.date && Number.isFinite(Date.parse(result.date))
         ? <time dateTime={result.date}>{resultDate.format(new Date(result.date))}</time> : null;
-      return <li className="result-card" key={start + index}>
-        {onEdit && <button type="button" className="preview-edit" onClick={() => onEdit(index)} aria-label={'Edit preview result ' + (index + 1)}>Edit</button>}
+      const originalIndex = originalResults ? originalResults.indexOf(result) : index;
+      return <li className="result-card" key={start + index} data-result-index={onEdit ? originalIndex : undefined}>
+        {onEdit && <button type="button" className="preview-edit" onClick={() => onEdit(originalIndex)} aria-label={'Edit preview result ' + (originalIndex + 1)}>Edit</button>}
         {result.featured && <small className="feature-label"><Star size={12}/> Featured</small>}
         {thumbnail && <img className="result-thumbnail" src={thumbnail} alt="" loading="lazy" />}
         {result.displayUrl && <ResultSource displayUrl={result.displayUrl} favicon={result.favicon} url={url} />}
@@ -127,8 +129,8 @@ function PhotoGallery({ pictures, label }: { pictures: string[]; label: string }
   </div>;
 }
 
-export function KnowledgePanel({ panel, photo, extraPhotos = [], photoLabel, inSearch = false }: {
-  panel?: Profile['panel']; photo?: string; extraPhotos?: string[]; photoLabel?: string; inSearch?: boolean;
+export function KnowledgePanel({ website, panel, photo, extraPhotos = [], photoLabel, inSearch = false }: {
+  website?: URL; panel?: Profile['panel']; photo?: string; extraPhotos?: string[]; photoLabel?: string; inSearch?: boolean;
 }) {
   if (!panel && !photo) return null;
   const picture = photo && (extraPhotos.length
@@ -140,6 +142,9 @@ export function KnowledgePanel({ panel, photo, extraPhotos = [], photoLabel, inS
       {!inSearch && photo && panel.photoCredit && <small>{panel.photoCredit}</small>}
       <h2>{inSearch ? 'About' : panel.title}</h2>
       {!inSearch && panel.subtitle && <p className="subtle">{panel.subtitle}</p>}
+      {inSearch && website && <a className="profile-website" href={website.href} target="_blank" rel="noopener noreferrer">
+        <Globe size={15}/>{website.hostname.replace(/^www\./, '')}
+      </a>}
       {inSearch && picture}
       <p>{panel.description}</p>
       {panel.source && <p className="knowledge-source">{panel.source}</p>}
@@ -180,7 +185,7 @@ export function PeopleAlsoAsk({ panel, results }: { panel?: Panel; results: Resu
     })));
   }
   if (lead && lead.snippet !== panel?.description) {
-    questions.push({ question: 'Where can I learn more?', answer: lead.snippet, source: lead.title, url: lead.url });
+    questions.push({ question: 'Where can I learn more?', answer: lead.snippet, source: lead.title, url: lead.url ?? resultDestination(lead.displayUrl)?.href });
   }
   return <QuestionList questions={questions} />;
 }
@@ -203,20 +208,20 @@ export function QuestionList({ questions }: { questions: { question: string; ans
   </section>;
 }
 
-export function RelatedSearches({ name, panel }: { name: string; panel?: Panel }) {
-  const subject = panel?.title ?? name;
+export function RelatedSearches({ name, panel, newTab }: { name: string; panel?: Panel; newTab?: boolean }) {
+  const subject = panel?.title && validSearchPhrase(normalizeName(panel.title), MAX_QUERY_LENGTH) ? panel.title : name;
   const terms = panel?.facts?.map(({ label }) => label.toLowerCase()) ?? [];
-  const custom = panel?.relatedSearches;
-  const related = custom?.length ? [...new Set(custom)] : [...new Set([...terms, 'background', 'interviews', 'photos', 'recent news']
+  const custom = panel?.relatedSearches?.filter(query => validSearchPhrase(normalizeName(query), MAX_QUERY_LENGTH));
+  const related = custom?.length ? [...new Map(custom.map(term => [normalizeName(term), term])).values()] : [...new Set([...terms, 'background', 'interviews', 'photos', 'recent news']
     .map((term) => subject + ' ' + term)
-    .filter((query) => query.length <= MAX_NAME_LENGTH))].slice(0, 6);
+    .filter((query) => validSearchPhrase(normalizeName(query), MAX_QUERY_LENGTH)))].slice(0, 6);
   const headingId = useId();
   if (!related.length) return null;
 
   return <section className="related" aria-labelledby={headingId}>
     <h2 id={headingId}>People also search for</h2>
     <div className="related-list">
-      {related.map((query) => <a key={query} href={searchPath(query)}>
+      {related.map((query) => <a key={query} href={searchPath(query)} target={newTab ? "_blank" : undefined} rel={newTab ? "noopener noreferrer" : undefined}>
         <span>{custom?.length ? query : <>{subject} <strong>{query.slice(subject.length + 1)}</strong></>}</span>
         <Search size={18} aria-hidden="true" />
       </a>)}

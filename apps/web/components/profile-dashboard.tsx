@@ -1,90 +1,68 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, CircleHelp, FileUp, Menu, PanelLeftClose, PanelLeftOpen, Search, UserPlus, X } from 'lucide-react';
+import { useRef, useState, type ReactNode } from 'react';
+import { ArrowUpRight, CircleCheck, CircleHelp, Search, Sparkles, X } from 'lucide-react';
 import { Brand } from './brand';
 import { creationMethods, type CreationMode } from './creation-methods';
+import { demoProfiles, sampleName, sampleSearch } from '../../../packages/shared/demo-profiles';
 
-export function ProfileDashboard({ editing, mode, review, published, disabled, select, importFile, children }: {
-  editing: boolean; mode: CreationMode; review: boolean; published: boolean; disabled: boolean;
-  select: (mode: CreationMode) => void; importFile: (file: File) => void; children: ReactNode;
+const methods = [
+  { ...creationMethods[1], short: 'Manual', hint: 'Start from scratch' },
+  { ...creationMethods[0], short: 'AI', hint: 'Start with a link or bio', icon: Sparkles },
+  { ...creationMethods[2], short: 'Import', hint: 'Open a saved profile' },
+];
+
+export function CreationOptions({ mode, disabled, select }: {
+  mode: CreationMode; disabled: boolean; select: (mode: CreationMode) => void;
 }) {
+  return <nav className="creation-options" aria-label="Creation method">
+    {methods.map(({ id, label, short, hint, icon: Icon }) => <button type="button" key={id}
+      aria-label={label} aria-pressed={mode === id} disabled={disabled} onClick={() => select(id)}>
+      <Icon size={21}/><span>{label}<small>{hint}</small></span><b>{short}</b>
+      {mode === id && <CircleCheck size={18}/>}
+    </button>)}
+  </nav>;
+}
+
+export function ExamplePreview({ pictures, useTemplate }: { pictures: string[]; useTemplate: () => void }) {
+  const { panel, results } = demoProfiles[sampleName];
+  return <div className="sample-preview">
+    <div className="sample-heading"><div><h3>{sampleName}</h3><p>{panel?.subtitle}</p></div>
+      <a href={sampleSearch} target="_blank" rel="noopener noreferrer" aria-label="Open example search"><ArrowUpRight size={19}/></a>
+    </div>
+    <div className="sample-photos">
+      {[0, 2, 3].map(index => <img key={index} src={pictures[index]} alt=""/>)}
+    </div>
+    <h3>{results[0].title}</h3>
+    <p>{results[0].snippet}</p>
+    <button className="outline-action" type="button" onClick={useTemplate}>Use this template</button>
+  </div>;
+}
+
+export function ProfileDashboard({ children, canCreate }: { children: ReactNode; canCreate: boolean }) {
   const [help, setHelp] = useState(false);
-  const [drawer, setDrawer] = useState(false);
-  const [collapsed, setCollapsed] = useState(editing);
-  const menuButton = useRef<HTMLButtonElement>(null);
-  const creating = !editing && !published;
-  const current = published ? 'Published' : review ? 'Review' : editing ? 'Edit profile'
-    : creationMethods.find(item => item.id === mode)?.label;
-
-  useEffect(() => {
-    const desktop = window.matchMedia('(min-width: 901px)');
-    const close = () => setDrawer(false);
-    desktop.addEventListener('change', close);
-    return () => desktop.removeEventListener('change', close);
-  }, []);
-
-  function closeDrawer() {
-    if (!drawer) return;
-    setDrawer(false);
-    menuButton.current?.focus();
+  const trigger = useRef<HTMLButtonElement>(null);
+  function closeHelp() {
+    setHelp(false);
+    trigger.current?.focus();
   }
-
-  return <div className={'profile-editor' + (collapsed ? ' rail-closed' : '') + (drawer ? ' drawer-open' : '')}
-    onKeyDown={event => {
-      if (event.key === 'Escape') {
-        if (drawer) closeDrawer();
-        else setHelp(false);
-      }
-    }}>
+  return <div className="profile-editor" onKeyDown={event => {
+    if (help && event.key === 'Escape') closeHelp();
+  }}>
     <header className="desk-bar">
-      <div className="desk-brand">
-        <button ref={menuButton} className="drawer-toggle" type="button" aria-label="Toggle navigation"
-          aria-controls="profile-nav" aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>
-          {drawer ? <X size={18}/> : <Menu size={18}/>}
-        </button>
-        {collapsed && <button type="button" className="rail-expand" aria-label="Expand sidebar"
-          onClick={() => setCollapsed(false)}><PanelLeftOpen size={17}/></button>}
-        <Brand />
-      </div>
-      <div className="desk-path">Profile editor <ChevronRight size={13}/><span>{current}</span></div>
-      <button className="desk-help-toggle" type="button" aria-expanded={help} onClick={() => {
-        closeDrawer();
+      <div className="desk-brand"><Brand/><span>Profile editor</span></div>
+      {canCreate && <a href="/create">Create profile</a>}
+      <a href="/"><Search size={17}/>Search</a>
+      <button ref={trigger} className="desk-help-toggle" type="button" aria-expanded={help} onClick={() => {
         setHelp(!help);
         window.scrollTo(0, 0);
-      }}><CircleHelp size={15}/>Help</button>
+      }}><CircleHelp size={17}/>Help</button>
     </header>
-    {drawer && <button type="button" className="drawer-shade" tabIndex={-1} aria-label="Close navigation" onClick={closeDrawer}/>}
-    <nav id="profile-nav" className="desk-rail" aria-label="Profile navigation">
-      <div className="rail-items">
-        <a href="/"><Search/>Search</a>
-        {creating ? <details open>
-          <summary><UserPlus/>Create profile<ChevronDown/></summary>
-          <div className="rail-branch">
-            {creationMethods.map(({id, label, hint, icon: Icon}) => id !== 'import' && <button key={id} type="button"
-              aria-pressed={!review && mode === id} disabled={disabled}
-              onClick={() => { closeDrawer(); select(id); }}>
-              <Icon/><span>{label}{id === 'ai' && <small>{hint}</small>}</span>
-            </button>)}
-          </div>
-        </details> : <a href="/create"><UserPlus/>Create another profile</a>}
-        {creating && <label className="import-file" aria-current={!review && mode === 'import' ? 'page' : undefined}>
-          <FileUp/>Import JSON
-          <input className="sr-only" type="file" accept=".json,application/json" disabled={disabled}
-            onChange={event => {
-              const file = event.target.files?.[0];
-              if (file) { closeDrawer(); importFile(file); }
-              event.target.value = '';
-            }} />
-        </label>}
-      </div>
-      <button type="button" className="rail-collapse" aria-label="Collapse sidebar" title="Collapse sidebar"
-        onClick={() => setCollapsed(true)}><PanelLeftClose size={16}/></button>
-    </nav>
-    <main inert={drawer}>
-      {help && <section className="desk-help"><button type="button" aria-label="Close help" onClick={() => setHelp(false)}><X size={16}/></button>
+    <main>
+      {help && <section className="desk-help"><button type="button" aria-label="Close help" onClick={closeHelp}><X size={18}/></button>
         <h2>How profiles work</h2>
-        <p>Start with a public portfolio, write the results yourself or import a draft. Review the public details before publishing. Save your private edit link to make changes later. Photos appear in search as soon as you save them.</p>
+        <p>Choose a name and add at least one search result. Photos, keywords and About details are optional.
+          Save a draft in this browser to finish later. Review your profile before publishing, then keep the private edit link for future changes.</p>
       </section>}
       {children}
     </main>

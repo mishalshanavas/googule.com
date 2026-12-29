@@ -1,3 +1,4 @@
+import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5';
 import { blockedText } from '../../packages/shared/moderation';
 import type { Result } from '../../packages/shared/profile';
 
@@ -29,19 +30,34 @@ async function readJson<T>(url: URL, request: typeof fetch, options: RequestInit
   return response.json() as Promise<T>;
 }
 
+function excerptText(html: string) {
+  const stack: DefaultTreeAdapterTypes.Node[] = [parseFragment(html)];
+  const parts: string[] = [];
+  while (stack.length) {
+    const node = stack.pop()!;
+    if ('tagName' in node && ['script', 'style', 'template'].includes(node.tagName)) continue;
+    if ('value' in node && node.nodeName === '#text') parts.push(node.value);
+    if ('tagName' in node && node.tagName === 'br') parts.push(' ');
+    if ('childNodes' in node) {
+      for (let i = node.childNodes.length - 1; i >= 0; i--) stack.push(node.childNodes[i]);
+    }
+  }
+  return parts.join('').replace(/\s+/gu, ' ').trim();
+}
+
 async function articles(host: string, query: string, limit: number, request: typeof fetch, kind = 'page'): Promise<Result[]> {
   const endpoint = new URL('https://' + host + '/w/rest.php/v1/search/' + kind);
   endpoint.search = new URLSearchParams({ q: query, limit: String(limit) }).toString();
   const { pages } = await readJson<{ pages: Page[] }>(endpoint, request);
   const matches = pages.filter(page => typeof page?.title === 'string' && page.title.trim() &&
-    typeof page.key === 'string' && page.key && !blockedText(page.title));
+    typeof page.key === 'string' && page.key.trim() && !/[\p{Cs}]/u.test(page.key) &&
+    page.key !== '.' && page.key !== '..' && !blockedText(page.title) && !blockedText(page.key));
   return matches.map(page => {
     const url = 'https://' + host + '/wiki/' + encodeURIComponent(page.key);
-    const excerpt = (typeof page.excerpt === 'string' ? page.excerpt : '').replace(/<\/?span[^>]*>/g, '').replace(/&quot;/g, '"')
-      .replace(/&#039;/g, "'").replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ');
-    const snippet = typeof page.description === 'string' && page.description && page.description !== 'Topics referred to by the same term'
+    const excerpt = typeof page.excerpt === 'string' ? excerptText(page.excerpt) : '';
+    const snippet = typeof page.description === 'string' && page.description.trim() && page.description !== 'Topics referred to by the same term'
       ? page.description : excerpt || '';
-    return { title: page.title, url, favicon: 'https://' + host + '/favicon.ico', displayUrl: host + '/wiki/' + page.key, snippet: blockedText(snippet) ? '' : snippet };
+    return { title: page.title.trim(), url, favicon: 'https://' + host + '/favicon.ico', displayUrl: host + '/wiki/' + page.key, snippet: blockedText(snippet) ? '' : snippet };
   });
 }
 
@@ -74,15 +90,16 @@ async function tavilyResults(query: string, store: Store, request: typeof fetch)
 function webLinks(items: { title: string; url: string; content?: string; favicon?: string }[]): Result[] {
   return items.flatMap(item => {
     if (typeof item?.title !== 'string' || typeof item.url !== 'string' ||
-        !item.title.trim() || !/^https?:\/\//i.test(item.url) || blockedText(item.title + ' ' + item.content)) return [];
+        !item.title.trim() || !/^https?:\/\//i.test(item.url) || blockedText(item.title + ' ' + (typeof item.content === 'string' ? item.content : ''))) return [];
+    if (/[\\\p{Cc}\p{Cf}]/u.test(item.url)) return [];
     const destination = URL.parse(item.url);
     if (!destination || destination.username || destination.password || /^https?:\/\//i.test(item.title.trim())) return [];
     const icon = typeof item.favicon === 'string' && URL.parse(item.favicon);
-    const favicon = icon && icon.protocol === 'https:' && icon.host === destination.host && !icon.username && !icon.password
+    const favicon = icon && icon.protocol === 'https:' && icon.origin === destination.origin && !icon.username && !icon.password
       ? icon.href : undefined;
     return [{
-      title: item.title.trim().slice(0, 180),
-      snippet: (typeof item.content === 'string' ? item.content : '').replace(/\s+/g, ' ').trim().slice(0, 360),
+      title: item.title.trim().slice(0, 180).replace(/[\uD800-\uDBFF]$/, ''),
+      snippet: (typeof item.content === 'string' ? item.content : '').replace(/\s+/g, ' ').trim().slice(0, 360).replace(/[\uD800-\uDBFF]$/, ''),
       favicon: favicon ?? (destination.protocol === 'https:' ? new URL('/favicon.ico', destination).href : undefined),
       url: destination.href,
       displayUrl: destination.host + destination.pathname,
@@ -123,10 +140,11 @@ async function citedResults(query: string, store: Store, request: typeof fetch) 
     throw new Error('Web search incomplete');
   }
   const links = data.output.flatMap(item => item.type === 'message' ? item.content ?? [] : [])
-    .filter(part => part.type === 'output_text')
-    .flatMap(part => (part.annotations ?? []).filter(citation => citation.type === 'url_citation').map(citation => ({
+    .filter(part => part?.type === 'output_text' && typeof part.text === 'string' && Array.isArray(part.annotations))
+    .flatMap(part => (part.annotations ?? []).filter(citation => citation?.type === 'url_citation' &&
+      Number.isSafeInteger(citation.start_index) && citation.start_index >= 0 && citation.start_index <= part.text.length).map(citation => ({
       title: citation.title, url: citation.url,
-      content: part.text.slice(0, citation.start_index).split('\n').at(-1)?.replace(/^[-*0-9. ]+/, '').trim(),
+      content: part.text.slice(0, citation.start_index).split('\n').at(-1)?.replace(/^\s*(?:[-*]|\d+[.)])\s+/, '').trim(),
     })));
   return webLinks(links);
 }
@@ -155,7 +173,7 @@ export function searchWeb(query: string, store: Store, request = fetch): Promise
 }
 
 function rankResults(query: string, web: Result[], references: Result[]) {
-  const exact = references.filter(item => item.title.toLowerCase() === query);
+  const exact = references.filter(item => item.title.toLowerCase() === query.trim().toLowerCase());
   const ranked: Result[] = [];
   const deferred: Result[] = [];
   const seen = new Set<string>();
@@ -166,13 +184,16 @@ function rankResults(query: string, web: Result[], references: Result[]) {
   const titles = new Set<string>();
   let definitions = 0;
   for (const item of [...preferred, ...exact, ...web, ...references]) {
-    if (!item.url || seen.has(item.url)) continue;
-    seen.add(item.url);
-    const host = new URL(item.url).hostname.replace(/^www\./, '');
+    if (!item.url) continue;
+    const identity = new URL(item.url);
+    identity.hash = '';
+    if (seen.has(identity.href)) continue;
+    seen.add(identity.href);
+    const host = identity.hostname.replace(/^www\./, '');
     const title = item.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     const definition = meanings.test(item.title);
-    if (titles.has(title)) continue;
-    titles.add(title);
+    if (title && titles.has(title)) continue;
+    if (title) titles.add(title);
     if (domains.has(host) || (definition && definitions >= 2)) {
       deferred.push(item);
       continue;

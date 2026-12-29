@@ -8,17 +8,18 @@ function PhotoMosaic({ pictures, label, credit, count }: { pictures: string[]; c
   const [index, setIndex] = useState(0);
   const step = (offset: number) => setIndex(current => (current + offset + pictures.length) % pictures.length);
   return <div className="photo-mosaic" data-count={count}>
-    {pictures.slice(0, count).map((src, i) => <button key={src} type="button" aria-label={'Show photo ' + (i + 1)}
+    {pictures.slice(0, count).map((src, i) => <button key={i} type="button" aria-label={'Show photo ' + (i + 1)}
       onClick={() => { setIndex(i); viewer.current?.showModal(); }}>
       <img src={src} alt={label + ', photo ' + (i + 1)} />
       {i === 0 && credit && <span className="photo-credit">{credit}</span>}
+      {i === count - 1 && pictures.length > count && <span className="more-photos">+{pictures.length - count}</span>}
       {i === 0 && <Expand size={16} aria-hidden="true" />}
     </button>)}
     <dialog className="photo-viewer" ref={viewer} aria-label={label} onKeyDown={event => {
       if (event.key === 'ArrowLeft') step(-1);
       if (event.key === 'ArrowRight') step(1);
     }}>
-      <img src={pictures[index]} alt={label} />
+      <img src={pictures[index] ?? pictures[0]} alt={label} />
       <div>
         {pictures.length > 1 && <>
           <button type="button" aria-label="Previous photo" onClick={() => step(-1)}><ChevronLeft /></button>
@@ -56,13 +57,16 @@ export function ProfileHighlights({ profile, pictures, label }: { profile: Profi
   const pinned = profile.results.filter(result => result.featured);
   if (!pictures.length && !facts.length && !pinned.length) return null;
   const [first, second] = pinned.length ? pinned : profile.results.slice(1, 3);
-  const count = pictures.length === 4 && first?.thumbnail === 3 && pinned.length ? 3 : pictures.length;
+  // Use the fourth gallery photo for the automatic highlight when no cards were pinned.
+  const lead = !pinned.length && first && first.thumbnail === undefined && pictures.length === 4
+    ? { ...first, thumbnail: 3 } : first;
+  const count = pictures.length === 4 && lead?.thumbnail === 3 ? 3 : pictures.length;
   return <div className="profile-highlights" data-pinned={pinned.length > 0 || undefined}>
     {pictures.length > 0 && <PhotoMosaic pictures={pictures} count={count} label={label} credit={profile.panel?.photoCredit} />}
-    {first && <FeaturedResult pictures={pictures} result={first} />}
+    {lead && <FeaturedResult pictures={pictures} result={lead} />}
     {(facts.length > 0 || second) && <div className="profile-highlights-end">
       {facts.length > 0 && <dl>{facts.map(({ label, value }, i) =>
-        <div key={i}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+        <div key={i} title={value}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
       {second && <FeaturedResult pictures={pictures} result={second} />}
     </div>}
   </div>;

@@ -204,3 +204,23 @@ test('existing profile addresses open from both title and source without remote 
     assert.doesNotMatch(renderToStaticMarkup(createElement(ResultCards, { results: [{ ...result, displayUrl }] })), /href=/);
   }
 });
+
+test('unfeatured profiles use the fourth gallery image for the automatic highlight without changing results', () => {
+  const result = { title: 'Project', displayUrl: 'work.example/project', snippet: 'Project summary' };
+  const profile = { results: [{ ...result, title: 'Home' }, result] };
+  const pictures = ['/portrait', '/second', '/third', '/fourth'];
+  const html = renderToStaticMarkup(createElement(ProfileHighlights, { profile, pictures, label: 'Test profile' }));
+  assert.match(html, /class="photo-mosaic" data-count="3"/);
+  assert.match(html, /class="featured-image" src="\/fourth"/);
+  assert.match(html, /class="more-photos">\+1/);
+  assert.equal('thumbnail' in result, false);
+});
+
+test('a selected highlight thumbnail takes priority over automatic layout', () => {
+  const result = { title: 'Project', displayUrl: 'work.example/project', snippet: 'Project summary' };
+  const profile = { results: [result, { ...result, thumbnail: 1 }] };
+  const pictures = ['/portrait', '/second', '/third', '/fourth'];
+  const html = renderToStaticMarkup(createElement(ProfileHighlights, { profile, pictures, label: 'Test profile' }));
+  assert.match(html, /class="photo-mosaic" data-count="4"/);
+  assert.match(html, /class="featured-image" src="\/second"/);
+});
