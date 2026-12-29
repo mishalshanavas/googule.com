@@ -1,6 +1,7 @@
 import { Star, ChevronDown, EllipsisVertical, Globe, Search, X } from 'lucide-react';
 import { useId, useState } from 'react';
-import { MAX_NAME_LENGTH, resultDestination, searchPath, type Panel, type PanelFact, type Profile, type Result } from '../../../packages/shared/profile';
+import { MAX_QUERY_LENGTH } from '../../../packages/shared/debate';
+import { normalizeName, validSearchPhrase, resultDestination, searchPath, type Panel, type PanelFact, type Profile, type Result } from '../../../packages/shared/profile';
 
 const referenceNames = new Map([
   ['en.wikipedia.org', 'Wikipedia'],
@@ -184,7 +185,7 @@ export function PeopleAlsoAsk({ panel, results }: { panel?: Panel; results: Resu
     })));
   }
   if (lead && lead.snippet !== panel?.description) {
-    questions.push({ question: 'Where can I learn more?', answer: lead.snippet, source: lead.title, url: lead.url });
+    questions.push({ question: 'Where can I learn more?', answer: lead.snippet, source: lead.title, url: lead.url ?? resultDestination(lead.displayUrl)?.href });
   }
   return <QuestionList questions={questions} />;
 }
@@ -208,12 +209,12 @@ export function QuestionList({ questions }: { questions: { question: string; ans
 }
 
 export function RelatedSearches({ name, panel, newTab }: { name: string; panel?: Panel; newTab?: boolean }) {
-  const subject = panel?.title ?? name;
+  const subject = panel?.title && validSearchPhrase(normalizeName(panel.title), MAX_QUERY_LENGTH) ? panel.title : name;
   const terms = panel?.facts?.map(({ label }) => label.toLowerCase()) ?? [];
-  const custom = panel?.relatedSearches;
-  const related = custom?.length ? [...new Set(custom)] : [...new Set([...terms, 'background', 'interviews', 'photos', 'recent news']
+  const custom = panel?.relatedSearches?.filter(query => validSearchPhrase(normalizeName(query), MAX_QUERY_LENGTH));
+  const related = custom?.length ? [...new Map(custom.map(term => [normalizeName(term), term])).values()] : [...new Set([...terms, 'background', 'interviews', 'photos', 'recent news']
     .map((term) => subject + ' ' + term)
-    .filter((query) => query.length <= MAX_NAME_LENGTH))].slice(0, 6);
+    .filter((query) => validSearchPhrase(normalizeName(query), MAX_QUERY_LENGTH)))].slice(0, 6);
   const headingId = useId();
   if (!related.length) return null;
 

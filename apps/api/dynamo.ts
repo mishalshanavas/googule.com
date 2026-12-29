@@ -115,7 +115,7 @@ export class DynamoStore implements Store {
       TableName: this.table, Limit: 100, ConsistentRead: true,
       ExclusiveStartKey: cursor ? { pk: cursor } : undefined,
       FilterExpression: 'attribute_exists(#e.#id)',
-      ProjectionExpression: 'pk, #e.#id, #e.searchName, #e.#aliases, #e.revision, #hidden, reports, reportEpoch',
+      ProjectionExpression: 'pk, #e.#id, #e.sharedUntil, #e.searchName, #e.#aliases, #e.revision, #hidden, reports, reportEpoch',
       ExpressionAttributeNames: { '#e': 'entry', '#id': 'id', '#aliases': 'aliases', '#hidden': 'hidden' },
     }));
     return { profiles: (page.Items ?? []).map(row => profileSummary(row.pk, row)),

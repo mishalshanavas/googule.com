@@ -20,7 +20,7 @@ import { openAIDebates, validateArgument, type DebateAI } from './debate-ai';
 const NO_CACHE = 'no-store';
 const PUBLIC_CACHE = 'public, max-age=0, s-maxage=60, must-revalidate, stale-if-error=0';
 const fallbackDigest = tokenHash('invalid');
-const limits = { create: 3, upload: 5, report: 10, stance: 5, draft: 5 };
+const limits = { upload: 5, report: 10, stance: 5, draft: 5 };
 const debateRoute = /^\/api\/stances\/([0-9a-f-]{36})$/;
 const NOINDEX = { 'x-robots-tag': 'noindex, nofollow' };
 
@@ -59,16 +59,16 @@ async function getJson(req: Request) {
   }
   const bytes = await getBytes(req, requestLimit(new URL(req.url).pathname));
   let parsed: unknown;
-  try { parsed = JSON.parse(bytes.toString('utf8')); } catch { throw new ApiError(400, 'Send valid JSON.'); }
+  try { parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { throw new ApiError(400, 'Send valid JSON.'); }
   return record(parsed, 'Request');
 }
 
 function publicView(name: string, row?: NameRecord): Lookup {
-  if (blockedName(name) || row?.hidden) return { status: 'unavailable' };
+  if (blockedName(name) || blockedName(phraseKey(name)) || row?.hidden || (row?.entry?.searchName && blockedName(row.entry.searchName))) return { status: 'unavailable' };
   if (!row?.entry) return { status: 'missing' };
   const hasPhoto = row.entry.photo?.state === 'approved';
   const { profile, icons } = row.entry;
-  const results = profile.results.map(result => {
+  const results = profile.results.map(({ url, favicon: storedIcon, ...result }) => {
     const destination = resultDestination(result.displayUrl);
     if (!destination) return result;
     const favicon = icons?.[destination.hostname];
@@ -138,9 +138,11 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
     const name = await store.nameForId(id);
     const row = name ? await store.lookup(name) : undefined;
     const valid = verifyToken(req.headers.get(EDIT_HEADER), row?.entry?.tokenHash ?? fallbackDigest);
-    if ((!admin && !valid) || !name || !row?.entry || row.entry.id !== id) throw new ApiError(403, 'Open your original edit link to access this profile.');
-    if (row.hidden || blockedName(name)) throw new ApiError(409, 'This profile is unavailable for editing.');
-    return { name, entry: row.entry };
+    const delegated = !admin && !valid && !!row?.entry?.sharedHash && (row.entry.sharedUntil ?? 0) > now() &&
+      verifyToken(req.headers.get(EDIT_HEADER), row.entry.sharedHash);
+    if ((!admin && !valid && !delegated) || !name || !row?.entry || row.entry.id !== id) throw new ApiError(403, 'Open your original edit link to access this profile.');
+    if (row.hidden || blockedName(name) || blockedName(phraseKey(name))) throw new ApiError(409, 'This profile is unavailable for editing.');
+    return { name, entry: row.entry, delegated };
   }
 
   async function gate(body: Record<string, unknown>, ip: string | undefined, action: Action) {
@@ -149,6 +151,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
       throw new ApiError(400, 'Complete verification and retry.');
     }
     await verify(body.challenge, ip!, action);
+    if (action === 'create') return key;
     const hour = Math.floor(now() / 3_600_000);
     const end = (hour + 1) * 3600;
     if (!await store.rate(action + ':' + hour + ':' + key, end, limits[action])) {
@@ -158,7 +161,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
   }
 
   function activeDebate(id: string, row?: DebateRecord): Debate | undefined {
-    if (!row?.argument || row.ended || row.expiresAt === undefined || row.expiresAt <= now()) return;
+    if (!row?.argument || blockedName(row.topic) || blockedName(phraseKey(row.topic)) || row.ended || row.expiresAt === undefined || row.expiresAt <= now()) return;
     return { id, topic: row.topic, side: row.side, expiresAt: row.expiresAt, ...row.argument };
   }
 
@@ -224,13 +227,17 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
     const row = await currentRow(id);
     const debate = activeDebate(id, row);
     if (!debate || !row?.argument) throw new ApiError(410, 'This debate has ended.');
-    if (debate.stories?.length !== STORIES_PER_PAGE || !debateAI.more) {
+    if (debate.stories?.length !== STORIES_PER_PAGE) {
       throw new ApiError(404, 'No more results are available.');
     }
     // Use a separate reservation so ordinary searches never read page two.
     const key = id + ':page2';
     const cached = await store.debate(key);
-    if (cached?.argument) return json({ stories: cached.argument.stories });
+    if (cached?.argument && cached.tokenHash === row.tokenHash && cached.expiresAt === debate.expiresAt) {
+      if (!activeDebate(id, await currentRow(id))) throw new ApiError(410, 'This debate has ended.');
+      return json({ stories: cached.argument.stories });
+    }
+    if (!debateAI.more) throw new ApiError(404, 'No more results are available.');
     const lease = randomUUID();
     const started = now();
     if (!await store.reserveDebate(key, {
@@ -242,20 +249,27 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
     try {
       const stories = await debateAI.more(row.topic, row.side, row.argument);
       page = validateArgument({ opening: debate.opening, points: [], stories });
-      if (page.stories?.length !== STORIES_PER_PAGE) throw new Error('Incomplete page');
+      const previous = new Set(debate.stories.map(story => story.title.toLowerCase()));
+      if (page.stories?.length !== STORIES_PER_PAGE || page.stories.some(story => previous.has(story.title.toLowerCase()))) {
+        throw new Error('Incomplete or repeated page');
+      }
     } catch {
       await store.releaseDebate(key, lease);
       throw new ApiError(503, 'Couldn’t load more results. Please retry.');
     }
-    if (!activeDebate(id, await currentRow(id))) throw new ApiError(410, 'This debate has ended.');
+    if (!activeDebate(id, await currentRow(id))) {
+      await store.releaseDebate(key, lease);
+      throw new ApiError(410, 'This debate has ended.');
+    }
     if (!await store.publishDebate(key, lease, page, debate.expiresAt)) return json({ pending: true }, 202);
+    if (!activeDebate(id, await currentRow(id))) throw new ApiError(410, 'This debate has ended.');
     return json({ stories: page.stories });
   }
 
   // Moving a single copula to the front turns a statement into a yes/no question.
   // Preserve all other words, including negation, and leave ambiguous cases to the model.
   function questionForm(phrase: string) {
-    const clean = phrase.replace(/[?!.]+$/u, '').trim();
+    const clean = phrase.replace(/[?!.。！？]+$/u, '').trim();
     const match = /^(.+?) (is|are|was|were) (.+)$/u.exec(clean);
     if (!match || /\b(?:is|are|was|were)\b/u.test(match[1] + ' ' + match[3])) return clean;
     return match[2] + ' ' + match[1] + ' ' + match[3];
@@ -271,7 +285,8 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
       for (const entry of entries) {
         relation = colorQuestion(entry.topic, query);
         if (!relation) continue;
-        if (relation === 'opposite' && (await store.debate(entry.id))?.side === 'no') continue;
+        // Rejecting one color does not establish a different color.
+        if (relation === 'opposite' && (await store.debate(entry.id))?.side === 'no') return;
         id = entry.id;
         break;
       }
@@ -302,10 +317,17 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
   }
 
   async function profilePhoto(name: string, body: Record<string, unknown>, profile: Profile, previous?: Photo): Promise<Photo | undefined> {
+    const { publishPhoto, removePhoto, gallery, uploadId, photoBase64 } = body;
+    if ([publishPhoto, removePhoto].some(flag => flag !== undefined && typeof flag !== 'boolean') ||
+        [publishPhoto === true, removePhoto === true, gallery !== undefined, uploadId !== undefined,
+          photoBase64 !== undefined].filter(Boolean).length > 1) {
+      throw new ApiError(400, 'Choose a single photo action.');
+    }
+    if (publishPhoto && previous?.state !== 'pending') throw new ApiError(400, 'There is no pending photo to publish.');
     const before = photoKeys(previous);
     let count = previous?.state === 'approved' ? before.length : 0;
     if (Array.isArray(body.gallery)) count = body.gallery.length;
-    else if (body.uploadId !== undefined || body.photoBase64 !== undefined) count = Math.max(1, before.length);
+    else if (body.uploadId !== undefined || body.photoBase64 !== undefined) count = Math.max(1, count);
     else if (body.removePhoto) count = 0;
     else if (body.publishPhoto) count = before.length;
     if (profile.results.some(result => result.thumbnail !== undefined && result.thumbnail >= count)) {
@@ -313,8 +335,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
     }
     if (body.gallery !== undefined) {
       const items = body.gallery;
-      if (!Array.isArray(items) || items.length > MAX_PHOTOS || body.photoBase64 !== undefined ||
-        body.uploadId !== undefined || body.removePhoto || body.publishPhoto) {
+      if (!Array.isArray(items) || items.length > MAX_PHOTOS) {
         throw new ApiError(400, 'Choose up to ' + MAX_PHOTOS + ' photos.');
       }
       // Existing photos can only be referenced by position in this revision, never by storage key.
@@ -333,10 +354,9 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
       return keys.length ? { state: 'approved', key: keys[0], extraKeys: keys.slice(1) } : undefined;
     }
     if (body.photoBase64 !== undefined || body.uploadId !== undefined) {
-      if (body.photoBase64 !== undefined && body.uploadId !== undefined) throw new ApiError(400, 'Choose one photo.');
       const primary = body.uploadId !== undefined ? await attach(name, body.uploadId)
         : { state: 'approved' as const, key: await photos.save(await inlinePhoto(body.photoBase64)) };
-      return previous?.extraKeys?.length ? { ...primary, extraKeys: previous.extraKeys } : primary;
+      return previous?.state === 'approved' && previous.extraKeys?.length ? { ...primary, extraKeys: previous.extraKeys } : primary;
     }
     if (body.removePhoto === true) return undefined;
     if (body.publishPhoto === true && previous?.state === 'pending') return { ...previous, state: 'approved' };
@@ -360,7 +380,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
 
       if (req.method === 'POST' && path === '/api/admin') {
         await checkAdmin(req, verifiedIp);
-        return json(await adminAction(store, await getJson(req), now(), photos), 200, NOINDEX);
+        return json(await adminAction(store, await getJson(req), now(), origin, photos), 200, NOINDEX);
       }
 
       if (req.method === 'POST' && path === '/api/stances') return await createDebate(req, verifiedIp);
@@ -395,7 +415,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
           if (path === '/api/preview' && error instanceof ApiError) return preview(origin);
           throw error;
         }
-        const reserved = blockedName(name);
+        const reserved = blockedName(name) || blockedName(phraseKey(name));
         const general = path === '/api/search' && !profileOnly && !reserved;
         const check = path === '/api/profile' && url.searchParams.get('check') === '1';
         // Resolve visibility before doing any fuzzy or paid work. An exact debate
@@ -430,7 +450,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         // Search must reflect the latest committed edit, even for an already published query.
         if (path === '/api/search') {
           // Reserved names cannot host a parody profile, but can have ordinary web results.
-          const webOnly = reserved && !blockedText(name);
+          const webOnly = reserved && !blockedText(name) && !blockedText(phraseKey(name));
           if (!profileOnly && (lookup.status === 'missing' || webOnly)) {
             const results = await webSearch(name, store);
             return json(results.length ? { status: 'web', results } : { status: 'missing' });
@@ -455,8 +475,9 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
       }
 
       if (read && edit?.[1] === 'edit') {
-        const { name, entry } = await authenticate(edit[2], req, verifiedIp);
+        const { name, entry, delegated } = await authenticate(edit[2], req, verifiedIp);
         const response: EditProfile = {
+          ...(delegated && { delegated: true }),
           id: entry.id, name: entry.searchName ?? name, revision: entry.revision, profile: entry.profile,
           aliases: entry.aliases, matchName: entry.matchName, photo: entry.photo?.state, photoCount: photoKeys(entry.photo).length,
         };
@@ -465,7 +486,11 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
 
       if (req.method === 'POST' && path === '/api/profile-draft') {
         const body = await getJson(req);
-        if (typeof body.import === 'string') return json(parseDraft(body.import));
+        if (body.import !== undefined) {
+          if (typeof body.import !== 'string') throw new ApiError(400, 'Choose a JSON file.');
+          if (Buffer.byteLength(body.import) > 32 * 1024) throw new ApiError(413, 'Choose a profile JSON file up to 32 KB.');
+          return json(parseDraft(body.import));
+        }
         const input = draftInput(body.name, body.source);
         await gate(body, verifiedIp, 'draft');
         return json(await draftAI(input));
@@ -474,7 +499,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
       if (req.method === 'POST' && path === '/api/profile') {
         const body = await getJson(req);
         const name = writeName(body.name);
-        const aliases = searchAliases(body.aliases ?? [], name);
+        const aliases = searchAliases(body.aliases === undefined ? [] : body.aliases, name);
         const profile = profileInput(body.profile);
         await gate(body, verifiedIp, 'create');
         const id = randomUUID();
@@ -492,9 +517,9 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
       }
 
       if (req.method === 'PUT' && edit?.[1] === 'profile') {
-        const { name, entry } = await authenticate(edit[2], req, verifiedIp);
+        const { name, entry, delegated } = await authenticate(edit[2], req, verifiedIp);
         const body = await getJson(req);
-        if (req.headers.has(ADMIN_HEADER) && entry.photo?.state === 'pending' && body.publishPhoto) {
+        if ((delegated || req.headers.has(ADMIN_HEADER)) && entry.photo?.state === 'pending' && body.publishPhoto) {
           throw new ApiError(403, 'Only the profile owner can publish a private photo.');
         }
         if (body.revision !== entry.revision) throw new ApiError(409, 'The profile changed. Reload the editor before trying again.');
@@ -502,8 +527,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         // Keep the storage key, reports and private edit link stable across name changes.
         const primary = body.name === undefined ? entry.searchName ?? name : String(body.name).trim().replace(/\s+/gu, ' ');
         const normalized = body.name === undefined ? normalizeName(primary) : writeName(body.name);
-        if (normalized !== name && blockedName(phraseKey(normalized))) throw new ApiError(422, 'Choose another name.');
-        const aliases = searchAliases(body.aliases ?? entry.aliases ?? [], normalized).filter(alias => alias !== name);
+        const aliases = searchAliases(body.aliases === undefined ? entry.aliases ?? [] : body.aliases, normalized).filter(alias => alias !== name);
         const [photo, icons] = await Promise.all([
           profilePhoto(name, body, profile, entry.photo), resultIcons(profile, entry.icons, iconRequest),
         ]);
@@ -512,6 +536,10 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         else delete next.searchName;
         if (photo) next.photo = photo;
         else delete next.photo;
+        if (delegated && (entry.sharedUntil ?? 0) <= now()) {
+          await cleanupRemoved(photoKeys(photo), photoKeys(entry.photo));
+          throw new ApiError(403, 'This shared edit link has expired.');
+        }
         if (!await store.update(name, entry, next)) {
           await cleanupRemoved(photoKeys(photo), photoKeys(entry.photo));
           throw new ApiError(409, 'The name or a keyword is taken, or this profile changed. Check the name and keywords or reload.');
@@ -550,7 +578,7 @@ export function buildApi({ store, photos, origin, ipSecret, verify, localUploads
         } else {
           name = writeName(body.name);
           await gate(body, verifiedIp, 'upload');
-          const row = await store.lookup(name);
+          const { row } = await resolveSearch(store, name, false);
           if (row?.hidden || row?.entry) throw new ApiError(409, 'Open the original edit link or choose another name.');
         }
         return json(await photos.grant(name, size), 201);

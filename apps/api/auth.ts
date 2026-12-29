@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import ipaddr from 'ipaddr.js';
 import { isIP } from 'node:net';
 import { ApiError } from './validation';
 
@@ -13,16 +14,16 @@ export function tokenHash(token: string) {
 }
 
 export function verifyToken(token: string | null, digest: string) {
+  if (!/^[0-9a-f]{64}$/i.test(digest)) return false;
   const match = timingSafeEqual(Buffer.from(tokenHash(token ?? ''), 'hex'), Buffer.from(digest, 'hex'));
   return match && token !== null && /^[A-Za-z0-9_-]{43}$/.test(token);
 }
 
 export function viewerKey(ip: string | undefined, secret: string) {
-  if (!ip || !isIP(ip)) throw new ApiError(403, 'The viewer address could not be verified.');
+  if (!ip || !isIP(ip) || ip.includes('%')) throw new ApiError(403, 'The viewer address could not be verified.');
   // URL canonicalizes alternate IPv6 spellings. The local adapter supplies the socket address.
-  const canonical = ip.startsWith('::ffff:') && isIP(ip.slice(7)) === 4
-    ? ip.slice(7)
-    : isIP(ip) === 6 ? new URL('http://[' + ip + ']').hostname : ip;
+  const address = ipaddr.process(ip);
+  const canonical = address.kind() === 'ipv4' ? address.toString() : new URL('http://[' + ip + ']').hostname;
   return createHmac('sha256', secret).update(canonical).digest('hex');
 }
 
@@ -40,7 +41,8 @@ export function turnstile(secret: string, hosts: string[], fetcher = fetch): Ver
       });
       if (!check.ok) throw new Error('Siteverify unavailable');
       response = await check.json();
-      if (typeof response?.success !== 'boolean') throw new Error('Malformed Siteverify response');
+      if (typeof response?.success !== 'boolean' ||
+          (response['error-codes'] !== undefined && !Array.isArray(response['error-codes']))) throw new Error('Malformed Siteverify response');
     } catch {
       throw new ApiError(503, 'Verification is temporarily unavailable. Try again.', 5);
     }

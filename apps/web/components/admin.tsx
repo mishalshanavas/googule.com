@@ -5,15 +5,17 @@ import { ExternalLink, LogOut, MessagesSquare, RefreshCw, Search, Users } from '
 import type { AdminDebate, AdminPage, AdminProfile, ReviewAction } from '../../../packages/shared/admin';
 import { profilePath, type Profile } from '../../../packages/shared/profile';
 import { debatePath } from '../../../packages/shared/debate';
-import { write } from './api';
+import { copyText, write } from './api';
 import { Brand } from './brand';
 import { Editor } from './editor';
 
-type Change = { action: ReviewAction | 'delete'; row: AdminProfile } | { action: 'end'; row: AdminDebate };
-const labels = { hide: 'Hide profile', restore: 'Restore profile',
+type Change = { action: ReviewAction | 'share' | 'revoke' | 'delete'; row: AdminProfile } | { action: 'end'; row: AdminDebate };
+const labels = { share: 'Create edit link', revoke: 'Revoke link', hide: 'Hide profile', restore: 'Restore profile',
   clear: 'Clear reports', delete: 'Delete profile', end: 'End debate' };
 const descriptions = {
   delete: 'This permanently deletes the profile and its photos, releases its aliases, and disables all edit links. You cannot undo this.',
+  share: 'Anyone with this link can edit this profile and replace photos for 7 days. Creating a link replaces the previous shared link. The owner’s link stays valid.',
+  revoke: 'The shared link will stop working immediately. The owner’s original link will still work.',
   hide: 'The profile and its photos will be unavailable in search. You can restore it later.',
   restore: 'The profile will be visible again and its report count will reset.',
   clear: 'The report count will reset. Previous reporters can submit a new report.',
@@ -35,11 +37,13 @@ export function Admin() {
   const [editing, setEditing] = useState('');
   const [change, setChange] = useState<Change>();
   const [preview, setPreview] = useState<{ name: string; profile: Profile; hasPhotos: boolean }>();
+  const [link, setLink] = useState<{ url: string; name: string; expires: number }>();
+  const [copyStatus, setCopyStatus] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (change || preview) dialog.current?.showModal();
+    if (change || preview || link) dialog.current?.showModal();
     else dialog.current?.close();
-  }, [change, preview]);
+  }, [change, preview, link]);
 
   async function load(secret: string, section = tab, after?: string) {
     setBusy(true);
@@ -95,6 +99,15 @@ export function Admin() {
         setProfiles(profiles.filter(row => row.id !== id));
         setNotice('Profile deleted.');
         if (result.photoCleanupFailed) setError('Some photos could not be removed from storage.');
+      } else if (change.action === 'share' || change.action === 'revoke') {
+        const { id, revision } = change.row;
+        const { profile, editLink } = await request<{ profile: AdminProfile; editLink?: string }>(
+          key, { action: change.action, id, revision });
+        setProfiles(profiles.map(row => row.id === id ? profile : row));
+        if (editLink && profile.sharedUntil) {
+          setCopyStatus('');
+          setLink({ url: editLink, name: profile.name, expires: profile.sharedUntil });
+        } else setNotice('Shared link revoked.');
       } else {
         const { id, revision, reports, epoch } = change.row;
         const updated = await request<AdminProfile>(key, { action: change.action, id, revision, reports, epoch });
@@ -151,13 +164,18 @@ export function Admin() {
           </p>}
           {people ? visible.map(row => <article key={row.id}>
             <div><strong>{row.name}</strong>{!!row.aliases.length && <small>{row.aliases.join(', ')}</small>}</div>
-            <span>{row.blocked ? 'Restricted' : row.hidden ? 'Hidden' : 'Visible'}</span>
+            <span className="visibility" data-visible={!row.blocked && !row.hidden}>{row.blocked ? 'Restricted' : row.hidden ? 'Hidden' : 'Visible'}</span>
             <span className={row.reports ? 'reported' : ''}>{row.reports} {row.reports === 1 ? 'report' : 'reports'}</span>
             <div className="admin-actions">
               {(row.hidden || row.blocked) && <button disabled={busy} onClick={() => inspect(row)}>Review</button>}
               {!row.hidden && !row.blocked && <>
                 <a href={profilePath(row.name)} target="_blank" rel="noreferrer">View <ExternalLink/></a>
                 <button disabled={busy} onClick={() => setEditing(row.id)}>Edit</button>
+                <button disabled={busy} onClick={() => setChange({ action: 'share', row })}>
+                  {(row.sharedUntil ?? 0) > Date.now() ? 'Replace link' : 'Share edit link'}
+                </button>
+                {(row.sharedUntil ?? 0) > Date.now() &&
+                  <button disabled={busy} onClick={() => setChange({ action: 'revoke', row })}>Revoke link</button>}
                 {!!row.reports && <button disabled={busy} onClick={() => setChange({ action: 'clear', row })}>Clear reports</button>}
               </>}
               {!row.blocked && <button disabled={busy} onClick={() => setChange({ action: row.hidden ? 'restore' : 'hide', row })}>
@@ -176,7 +194,21 @@ export function Admin() {
           </footer>
         </div>
       </section>
-      <dialog ref={dialog} aria-labelledby="action-title" onCancel={e => { if (busy) e.preventDefault(); else { setChange(undefined); setPreview(undefined); } }}>
+      <dialog ref={dialog} aria-labelledby="action-title" onCancel={e => { if (busy) e.preventDefault(); else { setChange(undefined); setPreview(undefined); setLink(undefined); } }}>
+        {link && <>
+          <h2 id="action-title">Edit link for {link.name}</h2>
+          <p>Expires {new Date(link.expires).toLocaleString()}. Copy it now. You won’t be able to view it again.</p>
+          <input className="shared-link" aria-label="Private edit link" readOnly value={link.url} onFocus={e => e.target.select()}/>
+          <p role="status">{copyStatus}</p>
+          <div className="admin-actions">
+            <button onClick={() => setLink(undefined)}>Done</button>
+            {typeof navigator.share === 'function' && <button onClick={async () => {
+              try { await navigator.share({ title: 'Edit ' + link.name, url: link.url }); }
+              catch (err) { if ((err as Error).name !== 'AbortError') setCopyStatus('Sharing failed. Copy the link instead.'); }
+            }}>Share</button>}
+            <button className="primary-action" onClick={async () => setCopyStatus(await copyText(link.url))}>Copy link</button>
+          </div>
+        </>}
         {preview && <>
           <h2 id="action-title">{preview.name}</h2>
           <div className="admin-preview">
@@ -187,6 +219,10 @@ export function Admin() {
               <p>{preview.profile.panel.description}</p>
               {preview.profile.panel.facts?.map((fact, i) => <p key={i}>{fact.label} — {fact.value}</p>)}
               <small>{preview.profile.panel.source}</small>
+              <small>{preview.profile.panel.photoCredit}</small>
+              {preview.profile.panel.socialLinks?.map((address, i) => <p key={i}>{address}</p>)}
+              {preview.profile.panel.questions?.map((item, i) => <p key={i}>{item.question} — {item.answer}</p>)}
+              {preview.profile.panel.relatedSearches?.map((query, i) => <p key={i}>{query}</p>)}
             </div>}
             {preview.profile.results.map((result, i) => <div key={i}>
               <strong>{result.title}</strong>

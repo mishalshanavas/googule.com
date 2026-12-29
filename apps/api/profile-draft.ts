@@ -13,7 +13,7 @@ export function parseDraft(input: unknown): ProfileDraft {
   }
   const body = record(data, 'Profile draft');
   writeName(body.name);
-  const name = String(body.name).trim();
+  const name = String(body.name).trim().replace(/\s+/gu, ' ');
   if (name.length > 80 || blockedText(name)) throw new ApiError(400, 'Choose a different profile name.');
   return { name, ...profileInput({ results: body.results, panel: body.panel }) };
 }
@@ -22,13 +22,18 @@ export function draftInput(name: unknown, source: unknown) {
   if (typeof name !== 'string' || typeof source !== 'string' || !source.trim() ||
       source.length > 6000 || blockedText(source)) throw new ApiError(400, 'Add a public link or a short bio of up to 6,000 characters.');
   if (name.trim()) writeName(name);
-  const links = [...new Set(source.match(/https?:\/\/[^\s<>"`]+/gi) ?? [])];
+  const links = [...new Set((source.match(/https?:\/\/[^\s<>"`]+/gi) ?? []).map(link => {
+    const clean = link.replace(/[.,;!]+$/, '');
+    return clean.endsWith(')') && !clean.includes('(') ? clean.slice(0, -1) : clean;
+  }))];
   if (links.length > 3) throw new ApiError(400, 'Use up to three public links.');
   let text = source;
   const domains = links.flatMap(link => {
     let url;
     try { url = new URL(link); } catch { throw new ApiError(400, 'Check your link and try again.'); }
-    if (url.protocol !== 'https:' || url.username || url.password || url.port || isIP(url.hostname) ||
+    if (url.href.length > 2048 || link.includes('\\') || url.hostname.split('.').some(label =>
+        !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) ||
+        url.protocol !== 'https:' || url.username || url.password || url.port || isIP(url.hostname) ||
         !/\.[a-z]{2,}$/i.test(url.hostname) || /\.(local|localhost|internal|test|invalid)$/i.test(url.hostname)) {
       throw new ApiError(400, 'Use public HTTPS links without credentials.');
     }
@@ -40,7 +45,7 @@ export function draftInput(name: unknown, source: unknown) {
     return [url.hostname];
   });
   if (!domains.length && text.trim().length < 24) throw new ApiError(400, 'Add a portfolio link or a few more details about your work.');
-  return { name, source: text.trim(), domains, links };
+  return { name: name.trim().replace(/\s+/gu, ' '), source: text.trim(), domains: [...new Set(domains)], links };
 }
 
 const text = (maxLength: number) => ({ type: 'string', maxLength });
@@ -66,7 +71,7 @@ const schema = object({
 function fitText(value: string, limit: number) {
   const clean = value.replace(/\s+/gu, ' ').trim();
   if (clean.length <= limit) return clean;
-  const prefix = clean.slice(0, limit - 1);
+  const prefix = clean.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '');
   return prefix.slice(0, prefix.lastIndexOf(' ') > 0 ? prefix.lastIndexOf(' ') : undefined) + '…';
 }
 
@@ -149,11 +154,11 @@ export async function generateDraft(input: ReturnType<typeof draftInput>, fetche
     data.name = name.trim() || data.name?.trim();
     if (!data.name) throw new ApiError(422, 'Who is this profile for? Enter a name or topic and try again.');
     if (data.panel) {
-      data.panel.title ||= data.name;
-      data.panel.description ||= data.results[0].snippet || data.results[0].title;
+      if (!data.panel.title?.trim()) data.panel.title = data.name;
+      if (!data.panel.description?.trim()) data.panel.description = data.results[0].snippet || data.results[0].title;
     }
     const draft = generatedDraft(data);
-    const suggestions = await photos;
+    const suggestions = await photos.catch(() => []);
     return { ...draft, ...(suggestions.length && { photos: suggestions }),
       ...(linkedPages.length && { linkedSources: linkedPages.map(page => page.url) }) };
   } catch (error) {

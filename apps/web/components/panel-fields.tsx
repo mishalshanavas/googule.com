@@ -1,5 +1,5 @@
 import { Plus, Trash2 } from 'lucide-react';
-import { MAX_NAME_LENGTH, socialProfile, type Panel } from '../../../packages/shared/profile';
+import { MAX_NAME_LENGTH, normalizeName, validSearchPhrase, socialProfile, type Panel } from '../../../packages/shared/profile';
 
 export function PanelFields({ section, panel, update }: {
   section: 'links' | 'questions';
@@ -42,7 +42,7 @@ export function PanelFields({ section, panel, update }: {
     <fieldset className="panel-fields">
       <legend>People also search for</legend>
       {relatedSearches.map((query, index) => <div className="editor-row" key={index}>
-        <input required maxLength={MAX_NAME_LENGTH} aria-label={'Related search ' + (index + 1)} placeholder="Search phrase"
+        <input required maxLength={MAX_NAME_LENGTH} data-related-search aria-label={'Related search ' + (index + 1)} placeholder="Search phrase"
           value={query} onChange={event => update('relatedSearches', relatedSearches.map((item, i) =>
             index === i ? event.target.value : item))} />
         <button type="button" aria-label={'Remove related search ' + (index + 1)}
@@ -55,6 +55,9 @@ export function PanelFields({ section, panel, update }: {
 }
 
 export function validateSocialLinks(form: HTMLFormElement) {
+  for (const input of form.querySelectorAll<HTMLInputElement>('[data-related-search]')) {
+    input.setCustomValidity(validSearchPhrase(normalizeName(input.value)) ? '' : 'Enter a search phrase with letters or numbers and no leading #.');
+  }
   const networks = new Set<string>();
   for (const input of form.querySelectorAll<HTMLInputElement>('[data-social-link]')) {
     const link = socialProfile(input.value);

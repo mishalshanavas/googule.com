@@ -18,8 +18,9 @@ export function profileKeys(name: string) {
   const keys = new Set<string>();
   for (const token of [...tokens, tokens.join('')]) {
     if (token.length < 3) continue;
-    keys.add('#word:start:' + token.slice(0, 3));
-    keys.add('#word:end:' + token.slice(-3));
+    const letters = Array.from(token);
+    keys.add('#word:start:' + letters.slice(0, 3).join(''));
+    keys.add('#word:end:' + letters.slice(-3).join(''));
   }
   return [...keys];
 }
@@ -56,14 +57,15 @@ function matchName(name: string, query: string[]) {
   if (!exact && (typos !== subject.length || subject.join('').length < 6)) return;
   const partial = exact + typos !== subject.length;
   // A first name alone is ambiguous. Allow a shorter name with corroborating details.
-  if (partial && (subject.length !== 2 || !exact || !remaining.length)) return;
+  if (partial && (subject.some(word => /\p{N}/u.test(word)) || subject.length !== 2 || !exact || !remaining.length)) return;
   return { score: 100 - (partial ? 35 : 0) - typos * 8 - remaining.length * 3, extras: remaining, partial };
 }
 
 function supports(profile: Profile, extras: string[]) {
   if (!extras.length) return true;
   const panel = profile.panel;
-  const details = new Set(words([panel?.subtitle, panel?.description,
+  const details = new Set(words([panel?.title, panel?.subtitle, panel?.description,
+    ...(panel?.questions ?? []).flatMap(item => [item.question, item.answer]),
     ...(panel?.facts ?? []).flatMap(fact => [fact.label, fact.value]),
     ...profile.results.flatMap(result => [result.title, result.snippet])].join(' ')));
   return extras.every(word => details.has(word));
@@ -104,6 +106,7 @@ export async function discoverProfile(store: Store, query: string) {
   }));
   const matches = candidates.filter(candidate => candidate !== undefined);
   const best = matches[0];
-  if (!best || matches[1]?.score === best.score || ranked[8]?.score === best.score) return;
+  if (!best || matches.some(match => match.name !== best.name && match.score === best.score) ||
+      (ranked[8] && ranked[8].score >= best.score)) return;
   return { name: best.name, row: best.row };
 }

@@ -15,6 +15,8 @@ export function photoKeys(photo?: Photo) {
 }
 
 export interface SavedProfile {
+  sharedHash?: string;
+  sharedUntil?: number;
   icons?: Record<string, string>;
   id: string;
   tokenHash: string;
@@ -59,8 +61,9 @@ export interface DebateEntry {
 export function profileSummary(name: string, row: NameRecord): AdminProfile {
   const entry = row.entry!;
   return {
+    sharedUntil: entry.sharedUntil,
     id: entry.id, name: entry.searchName ?? name, aliases: entry.aliases ?? [], revision: entry.revision,
-    reports: row.reports ?? 0, epoch: row.reportEpoch ?? 0, hidden: !!row.hidden, blocked: blockedName(name),
+    reports: row.reports ?? 0, epoch: row.reportEpoch ?? 0, hidden: !!row.hidden, blocked: blockedName(name) || blockedName(phraseKey(name)),
   };
 }
 
@@ -77,10 +80,10 @@ export interface Store {
   lookup(name: string): Promise<NameRecord | undefined>;
   nameForId(id: string): Promise<string | undefined>;
   create(name: string, entry: SavedProfile): Promise<boolean>;
+  deleteProfile(name: string, entry: SavedProfile): Promise<boolean>;
   update(name: string, previous: SavedProfile, next: SavedProfile): Promise<boolean>;
   rate(key: string, expires: number, limit: number): Promise<boolean>;
   report(name: string, reporter: string): Promise<'recorded' | 'duplicate' | 'hidden' | 'retry'>;
-  deleteProfile(name: string, entry: SavedProfile): Promise<boolean>;
 }
 
 export function phraseKeys(name: string, entry: SavedProfile) {
@@ -217,12 +220,16 @@ export class MemoryStore implements Store {
     if (!this.indexPhrases(name, entry)) return false;
     this.names.set(name, { ...existing, entry });
     this.ids.set(entry.id, name);
+    this.indexName(name);
+    return true;
+  }
+
+  private indexName(name: string) {
     for (const key of profileKeys(name)) {
       const bucket = this.buckets.get(key) ?? new Set<string>();
       bucket.add(name);
       this.buckets.set(key, bucket);
     }
-    return true;
   }
 
   async deleteProfile(name: string, entry: SavedProfile) {
@@ -243,6 +250,7 @@ export class MemoryStore implements Store {
     if (!row || row.hidden || row.entry?.id !== previous.id || row.entry.revision !== previous.revision) return false;
     if (!this.indexPhrases(name, next, previous)) return false;
     this.names.set(name, { ...row, entry: next });
+    this.indexName(name);
     return true;
   }
 
@@ -258,8 +266,8 @@ export class MemoryStore implements Store {
   async report(name: string, reporter: string) {
     const row = this.names.get(name);
     const key = JSON.stringify([name, row?.reportEpoch ?? 0, reporter]);
-    if (this.reporters.has(key)) return 'duplicate';
     if (row?.hidden) return 'hidden';
+    if (this.reporters.has(key)) return 'duplicate';
     const reports = (row?.reports ?? 0) + 1;
     this.reporters.add(key);
     this.names.set(name, { ...row, reports, hidden: reports >= 3 });

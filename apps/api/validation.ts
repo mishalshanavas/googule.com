@@ -1,4 +1,4 @@
-import { validDisplayUrl, validSearchPhrase, DISPLAY_URL_PATTERN, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PROFILE_BYTES, MAX_RESULTS, MAX_PHOTOS, socialProfile, isResultCategory, normalizeName, phraseKey, type Profile } from '../../packages/shared/profile';
+import { uniqueKeywords, validDisplayUrl, validSearchPhrase, DISPLAY_URL_PATTERN, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PROFILE_BYTES, MAX_RESULTS, MAX_PHOTOS, socialProfile, isResultCategory, normalizeName, phraseKey, type Profile } from '../../packages/shared/profile';
 import { blockedName, blockedText } from '../../packages/shared/moderation';
 
 export class ApiError extends Error {
@@ -27,23 +27,19 @@ export function nameInput(value: unknown, limit = MAX_NAME_LENGTH) {
 
 export function writeName(value: unknown) {
   const name = nameInput(value);
-  if (blockedName(name)) throw new ApiError(422, 'This search is unavailable. Choose another phrase.');
+  if (blockedName(name) || blockedName(phraseKey(name))) throw new ApiError(422, 'This search is unavailable. Choose another phrase.');
   return name;
 }
 
 export function searchAliases(value: unknown, name: string) {
   if (!Array.isArray(value) || value.length > MAX_ALIASES) invalid('Add up to ' + MAX_ALIASES + ' alternate phrases.');
-  const aliases = [...new Set(value.map(writeName))].filter(alias => alias !== name);
-  if (aliases.some(alias => !phraseKey(alias) || blockedName(phraseKey(alias)))) {
-    invalid('Choose another alternate phrase.');
-  }
-  return aliases;
+  return uniqueKeywords(value.map(writeName), name);
 }
 
 function field(value: unknown, label: string, limit: number, allowLineBreaks = false) {
   if (typeof value !== 'string') invalid(label + ' is required.');
   const clean = (allowLineBreaks ? value.replace(/ *[\r\n]+ */g, ' ') : value).trim();
-  if (!clean || clean.length > limit || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(clean)) {
+  if (!clean || clean.length > limit || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(clean)) {
     invalid(label + ' must be between 1 and ' + limit + ' characters on one line.');
   }
   if (blockedText(clean)) throw new ApiError(422, label + ' contains text that cannot be published.');
@@ -62,7 +58,7 @@ function displayUrl(value: unknown, label: string) {
 function dateInput(value: unknown, label: string) {
   const date = field(value, label, 10);
   const time = Date.parse(date);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== date) {
+  if (date.startsWith('0000-') || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== date) {
     invalid(label + ' must be a valid date in YYYY-MM-DD format.');
   }
   return date;
@@ -109,7 +105,7 @@ export function profileInput(value: unknown): Profile {
       description: field(panel.description, 'Panel description', 600, true),
       ...(panel.subtitle !== undefined && panel.subtitle !== '' ? { subtitle: field(panel.subtitle, 'Panel subtitle', 100) } : {}),
     };
-    if (panel.photoCredit) profile.panel.photoCredit = field(panel.photoCredit, 'Photo credit', 80);
+    if (panel.photoCredit !== undefined && panel.photoCredit !== '') profile.panel.photoCredit = field(panel.photoCredit, 'Photo credit', 80);
     if (panel.socialLinks !== undefined) {
       if (!Array.isArray(panel.socialLinks) || panel.socialLinks.length > 10) invalid('Add up to 10 social profiles.');
       const networks = new Set<string>();
@@ -124,7 +120,11 @@ export function profileInput(value: unknown): Profile {
     }
     if (panel.relatedSearches !== undefined) {
       if (!Array.isArray(panel.relatedSearches) || panel.relatedSearches.length > 6) invalid('Add up to six related searches.');
-      profile.panel.relatedSearches = panel.relatedSearches.map(value => field(value, 'Related search', MAX_NAME_LENGTH));
+      profile.panel.relatedSearches = panel.relatedSearches.map(value => {
+        const term = field(value, 'Related search', MAX_NAME_LENGTH);
+        nameInput(term);
+        return term;
+      });
     }
     if (panel.questions !== undefined) {
       if (!Array.isArray(panel.questions) || panel.questions.length > 6) invalid('Add up to six questions.');

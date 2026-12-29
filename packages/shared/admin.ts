@@ -9,6 +9,7 @@ export interface AdminProfile {
   epoch: number;
   hidden: boolean;
   blocked: boolean;
+  sharedUntil?: number;
 }
 
 export interface AdminPage {

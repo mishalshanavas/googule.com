@@ -6,7 +6,7 @@ import { validDisplayUrl, validSearchPhrase, MAX_PROFILE_BYTES, firstName, ID_PA
 import { copyText, responseData, write } from './api';
 import { Challenge } from './challenge';
 import { resultSite } from './results';
-import { ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Download, Check, ChevronDown, Copy, Eye, PenLine, Plus, Save, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { FileUp, ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Download, Check, ChevronDown, Copy, Eye, PenLine, Plus, Save, Search, Trash2, X } from 'lucide-react';
 import { ProfileAssistant } from './profile-assistant';
 import { PlayfulPicker } from './playful-picker';
 import { playfulResults, type DraftPreview, type DraftPhoto } from '../../../packages/shared/profile-draft';
@@ -15,7 +15,7 @@ import { ProfileResults } from './profile-results';
 import { PanelFields, validateSocialLinks } from './panel-fields';
 import { demoProfiles, sampleName } from '../../../packages/shared/demo-profiles';
 import { ProfileTabs, TabPanel, profileTabs, type ProfileSection } from './profile-tabs';
-import { ProfileDashboard } from './profile-dashboard';
+import { CreationOptions, ExamplePreview, ProfileDashboard } from './profile-dashboard';
 import { hasResultContent, parseBrowserDraft, profileText, remapPhotos, type BrowserDraft } from './editor-state';
 
 const draftKey = 'googule-create-draft-v1';
@@ -334,7 +334,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
       for (const field of event.currentTarget.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
         'input:not([type=file],[type=checkbox],[type=search]), textarea')) {
         const text = field.value.trim();
-        const invalidText = /[\p{Cc}\p{Cf}\p{Cs}]/u.test(field instanceof HTMLTextAreaElement ? text.replace(/[\r\n]/g, '') : text);
+        const invalidText = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(field instanceof HTMLTextAreaElement ? text.replace(/[\r\n]/g, '') : text);
         field.setCustomValidity(field.required && !text ? 'Enter some text.' :
           field.value && !text ? 'Enter text or clear this field.' :
           invalidText ? 'Remove invisible control characters.' : '');
@@ -505,7 +505,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
       setSection(draft.section);
       setMode(draft.mode);
       setReview(false);
-      setActive(-1);
+      setActive(draft.profile.results.findIndex(item => !item.title.trim() || !item.displayUrl.trim() || !item.snippet.trim()));
       setFilter('');
       setMessage('');
       setError('');
@@ -603,7 +603,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
       <label htmlFor="profile-name">Name or topic{!manual && ' (optional)'}</label>
       <span id="availability" role="status">{editing ? (query !== normalizeName(edit?.name ?? '') && 'Original link stays active') : invalidPhrase ? 'Use letters or numbers without a leading # or invisible characters.' : status && availabilityText[status]}</span>
     </div>
-    <input id="profile-name" aria-describedby="availability" aria-invalid={taken || invalidPhrase} placeholder={manual ? 'What should people search for?' : 'Infer from link or bio'}
+    <input id="profile-name" aria-describedby="availability" aria-invalid={taken || invalidPhrase} placeholder={manual ? 'Enter a name or topic' : 'Use the name from my link or bio'}
       required={manual} pattern={/^(?!\s*#).*[\p{L}\p{N}].*$/u.source}
       disabled={assisting || busy} maxLength={MAX_NAME_LENGTH} value={name} onChange={event => changeName(event.target.value)} />
   </div>;
@@ -614,7 +614,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     </div>
     <div className="keyword-entry">
       <input id="search-tags" value={tagText} autoComplete="off" spellCheck={false} disabled={busy || assisting}
-        placeholder="Nickname or username" aria-describedby="tag-help" aria-invalid={!!tagError}
+        placeholder="Nickname or handle" aria-describedby="tag-help" aria-invalid={!!tagError}
         onChange={event => setTagText(event.target.value)}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -675,7 +675,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
       </div>
     </>}
     {edit?.photo === 'pending' && (gallery.length ? <p>Saving replaces your private photo.</p> : <div className="editor-row">
-      {removal ? <p>Private photo will be removed on save.</p> : admin ? <p>Private photo</p> :
+      {removal ? <p>Private photo will be removed on save.</p> : admin || edit.delegated ? <p>Private photo</p> :
         <label className="option"><input type="checkbox" checked={publishPhoto}
           onChange={event => setPublishPhoto(event.target.checked)} />Publish my existing photo when I save</label>}
       <button type="button" onClick={() => setRemoval(!removal)}>{removal ? 'Undo removal' : 'Remove photo'}</button>
@@ -697,7 +697,8 @@ export function Editor({ editing = false, admin, examplePhotos }: {
       setError('');
     }} />;
 
-  const showLive = loaded && manual && !review && !link && (!editing || !!edit);
+  const showLive = loaded && !review && !link && (!editing || !!edit);
+  const showSample = !editing && !populated && !pictures.length && !!examplePhotos;
   function followResult(index: number) {
     const pane = livePane.current;
     if (!pane) return;
@@ -708,6 +709,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
 
   function editResult(index: number) {
     setMobilePreview(false);
+    setMode('manual');
     setSection('results');
     setFilter('');
     setActive(index);
@@ -790,31 +792,49 @@ export function Editor({ editing = false, admin, examplePhotos }: {
   ].filter(item => !!item);
 
   const displayName = panel?.title && normalizeName(panel.title) === query ? panel.title : name;
-  return <ProfileDashboard mode={mode} editing={editing}
-    published={!!link} review={review} disabled={!loaded || busy || assisting || processing} importFile={importFile}
-    select={next => { setMode(next); setReview(false); setImportError(''); setError(''); }}>
+  return <ProfileDashboard canCreate={editing || !!link}>
       <div className="desk-intro">
         {admin && <button className="outline-action" type="button" disabled={busy || processing} onClick={admin.back}>
           <ArrowLeft size={15}/>Profiles</button>}
         <h1 ref={heading} tabIndex={-1}>{editing && edit && !review && !link ? displayName : title}</h1>
-        {!editing && loaded && !link && <div className="draft-controls">
-          {savedDraft !== undefined && <button type="button" className="outline-action" onClick={resumeDraft}
-            disabled={busy || processing || assisting} title={savedDraft || 'Untitled'}>Resume draft</button>}
-          {mode !== 'import' && <button type="button" className="solid" onClick={saveDraft}
-            disabled={busy || processing || assisting}><Save size={16}/>Save draft</button>}
-        </div>}
-        {populated && query && <button className="outline-action" type="button" onClick={exportFile}
-          title="Download profile text without photos, keywords or private link"><Download size={15}/>Export JSON</button>}
+        <div className="draft-controls">
+          {!editing && loaded && !link && <>
+            {savedDraft !== undefined && <button type="button" className="outline-action" onClick={resumeDraft}
+              disabled={busy || processing || assisting} title={savedDraft || 'Untitled'}>Resume draft</button>}
+            {mode !== 'import' && <button type="button" className="outline-action" onClick={saveDraft}
+              disabled={busy || processing || assisting}><Save size={16}/>Save draft</button>}
+          </>}
+          {populated && query && <button className="outline-action" type="button" onClick={exportFile}
+            title="Download profile text without photos, keywords or private link"><Download size={15}/>Export JSON</button>}
+        </div>
         {draftNotice && !link && <span className="draft-notice" role="status">{draftNotice}</span>}
       </div>
+      {!editing && !review && !link && <CreationOptions mode={mode} disabled={!loaded || busy || assisting || processing}
+        select={next => {
+          setMode(next);
+          setMobilePreview(false);
+          setImportError('');
+          setError('');
+          const url = new URL(location.href);
+          url.searchParams.set('mode', next);
+          url.searchParams.delete('template');
+          history.replaceState(history.state, '', url);
+        }} />}
       {showLive && <aside className={'live-preview' + (mobilePreview ? ' preview-open' : '')} aria-label="Live preview" inert={busy || processing || assisting}>
         <button type="button" className="toggle-preview" aria-expanded={mobilePreview}
           onClick={() => { setMobilePreview(!mobilePreview); requestAnimationFrame(() => followResult(section === 'results' ? active : -1)); }}>
-          <Eye size={16}/>{mobilePreview ? 'Hide live preview' : 'Live preview'}
+          <Eye size={16}/>{mobilePreview ? 'Hide preview' : showSample ? 'Preview example' : 'Live preview'}
+          <ChevronDown size={16}/>
         </button>
-        <div className="editor-row"><h2>Live preview</h2><span>{name.trim()}</span></div>
+        <div className="editor-row"><h2><Eye size={17}/>{showSample ? 'Example profile' : 'Live preview'}</h2><span>{!showSample && name.trim()}</span></div>
         <div ref={livePane} className="live-body" tabIndex={0} aria-label="Preview of search results">
-          {populated || pictures.length ? <ProfileResults preview profile={profile} name={name.trim()} pictures={pictures} onEdit={editResult} /> :
+          {showSample ? <ExamplePreview pictures={examplePhotos} useTemplate={() => {
+            if ((name || source || keywords.length || tagText || hiddenPanel.current || suggestions.length) &&
+                !window.confirm('Replace your current work with the Maple Quill example?')) return;
+            setSection('identity');
+            setMobilePreview(false);
+            void loadExample(examplePhotos);
+          }}/> : populated || pictures.length ? <ProfileResults preview profile={profile} name={name.trim()} pictures={pictures} onEdit={editResult} /> :
             <p>Enter a result to see how it will appear in search.</p>}
         </div>
       </aside>}
@@ -839,7 +859,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
           requestAnimationFrame(() => {
             if (document.activeElement !== field) return;
             const bounds = field.getBoundingClientRect();
-            const top = Math.max(44, document.querySelector('.live-preview .toggle-preview')?.getBoundingClientRect().bottom ?? 0,
+            const top = Math.max(document.querySelector('.desk-bar')?.getBoundingClientRect().bottom ?? 0, document.querySelector('.live-preview .toggle-preview')?.getBoundingClientRect().bottom ?? 0,
               mobilePreview && window.innerWidth < 1100 ? livePane.current?.getBoundingClientRect().bottom ?? 0 : 0);
             const bottom = field.closest('form')?.querySelector(':scope > .editor-actions')?.getBoundingClientRect().top;
             if (bounds.top < top + 8 || bounds.bottom > (bottom ?? innerHeight - 56) - 8) {
@@ -897,12 +917,15 @@ export function Editor({ editing = false, admin, examplePhotos }: {
           </div>
         </section> : <>
           {mode === 'ai' && <section className="identity">
+            <div className="section-caption"><h2>Draft with Googule AI</h2><p>Use a public portfolio or a short bio to generate your first results.</p></div>
             {nameField}
             {tagsField}
           </section>}
-          {mode === 'import' && <section className="editor-fields">
-            <label htmlFor="draft-file">Choose a profile draft to review before publishing.</label>
-            <input id="draft-file" type="file" accept=".json,application/json" disabled={assisting} onChange={event => {
+          {mode === 'import' && <section className="editor-fields import-panel">
+            <h2>Import a profile</h2>
+            <p>Choose an exported JSON file to review and edit before publishing.</p>
+            <label htmlFor="draft-file"><FileUp size={20}/>Choose JSON file</label>
+            <input className="sr-only" id="draft-file" type="file" accept=".json,application/json" disabled={assisting} onChange={event => {
               const file = event.target.files?.[0];
               if (file) void importFile(file);
               event.target.value = '';
@@ -917,20 +940,9 @@ export function Editor({ editing = false, admin, examplePhotos }: {
           {manual && <>
             <ProfileTabs active={section} select={switchSection} />
             <TabPanel id="identity" active={section}>
+              <div className="section-caption"><h2>Profile details</h2>
+                <p>Choose how people will find your profile on Googule.</p></div>
               <div className="identity">{nameField}{tagsField}</div>
-              {!editing && !populated && !gallery.length &&
-                <button className="example-profile ai-start" type="button" disabled={processing}
-                  onClick={() => { setMode('ai'); setError(''); }}>
-                  <Sparkles size={20}/>
-                  <span>Start with Googule AI<small>Recommended for better results</small></span>
-                  <ArrowRight size={16}/>
-                </button>}
-              {examplePhotos && !populated && !query && !gallery.length && !aliases.length && !source && !hiddenPanel.current && !suggestions.length &&
-                <button type="button" className="example-profile" disabled={processing} onClick={() => loadExample(examplePhotos)}>
-                  <img src={examplePhotos[0]} alt="" />
-                  <span>Try the Maple Quill example<small>Start with four photos, stories and facts</small></span>
-                  <ArrowRight size={16}/>
-                </button>}
             </TabPanel>
             <TabPanel id="results" active={section}>
               <div className="result-fields">
@@ -984,7 +996,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
                       <label>Thumbnail
                         <select value={result.thumbnail ?? ''} disabled={!gallery.length}
                           onChange={event => setResult(index, 'thumbnail', event.target.value === '' ? undefined : Number(event.target.value))}>
-                          <option value="">{gallery.length ? 'No thumbnail' : 'Add photos below first'}</option>
+                          <option value="">{gallery.length ? 'No thumbnail' : 'Add a photo in Photos'}</option>
                           {gallery.map((_, i) => <option key={i} value={i}>Photo {i + 1}{i === 0 ? ' (main)' : ''}</option>)}
                         </select>
                       </label>

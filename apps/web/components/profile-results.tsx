@@ -17,7 +17,7 @@ export function ProfileResults({ preview, profile, name, pictures, results = pro
 }) {
   const layout = useRef<HTMLDivElement>(null);
   const { panel } = profile;
-  const leadSite = results[0] && resultDestination(results[0].displayUrl);
+  const leadSite = profile.results[0] && resultDestination(profile.results[0].displayUrl);
   const website = leadSite && profile.results.map(r => resultDestination(r.displayUrl))
     .find(url => url?.origin === leadSite.origin && url.pathname === '/' && !url.search && !url.hash);
   function jump(selector: string) {
@@ -63,10 +63,10 @@ export function ProfileResults({ preview, profile, name, pictures, results = pro
         <PeopleAlsoAsk panel={panel} results={profile.results} />
         {stories.length > 0 && <section className="top-stories">
           <h2>Top stories</h2>
-          {cards(stories, true)}
+          {cards(stories, true, leadCount)}
           {newsLink && <a href={newsLink}>All news</a>}
         </section>}
-        {cards(remaining, false, leadCount)}
+        {cards(remaining, false, leadCount + stories.length)}
         {!panel && name && <RelatedSearches newTab={preview} name={name} />}
       </div>
       {panel && <aside className="profile-sidebar" aria-label="Profile information">

@@ -74,7 +74,10 @@ function pageInfo(html: string, page: URL) {
   const previews: string[] = [];
   const nodes: DefaultTreeAdapterTypes.Node[] = [parse(html)];
   for (const node of nodes) {
-    if ('childNodes' in node) nodes.push(...node.childNodes);
+    if ('tagName' in node && (node.attrs.some(item => item.name === 'hidden' ||
+        (item.name === 'aria-hidden' && item.value.toLowerCase() === 'true')) ||
+        ['script', 'style', 'noscript', 'iframe'].includes(node.tagName))) continue;
+    if ('childNodes' in node) for (const child of node.childNodes) nodes.push(child);
     if (!('tagName' in node)) continue;
     const attr = (name: string) => node.attrs.find(item => item.name === name)?.value ?? '';
     if (node.tagName === 'a' && links.length < 200 && attr('href') && attr('href').length <= 2048 &&
@@ -86,15 +89,17 @@ function pageInfo(html: string, page: URL) {
     }
     if (node.tagName === 'img' && /avatar|portrait|headshot|profile[-_ ]?(photo|picture|image)|\bphoto\b/i.test(
       [attr('alt'), attr('class'), attr('id'), attr('src')].join(' '))) {
-      portraits.push(attr('src') || attr('data-src'));
+      portraits.push(attr('data-src') || attr('src'));
     }
   }
   const urls = new Set<string>();
   for (const value of [...portraits, ...previews]) {
-    if (!value) continue;
+    if (!value.trim()) continue;
     try {
       const url = new URL(value, page);
-      if (url.protocol === 'https:') urls.add(url.href);
+      url.hash = '';
+      if (url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+          url.hostname.includes('.') && !ipaddr.isValid(url.hostname) && url.href.length <= 2048) urls.add(url.href);
     } catch { continue; }
   }
   return { url: page, links, images: [...urls].slice(0, 2) };

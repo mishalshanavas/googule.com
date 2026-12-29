@@ -224,6 +224,8 @@ export function Search({ examplePhotos }: { examplePhotos: string[] }) {
     : Math.ceil(results.length / PAGE_SIZE);
   useEffect(() => {
     function readPage() {
+      setShareStatus('');
+      setManualLink('');
       const params = new URLSearchParams(location.search);
       setView(searchView(params));
       setNewest(params.get('sort') === 'newest');
@@ -261,6 +263,8 @@ export function Search({ examplePhotos }: { examplePhotos: string[] }) {
     if (source === 'All') url.searchParams.delete('source');
     else url.searchParams.set('source', source);
     setFilter(source);
+    setShareStatus('');
+    setManualLink('');
     if (number === 1) url.searchParams.delete('page');
     else url.searchParams.set('page', String(number));
     history.pushState(null, '', url);
