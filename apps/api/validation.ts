@@ -1,4 +1,4 @@
-import { uniqueKeywords, validDisplayUrl, validSearchPhrase, DISPLAY_URL_PATTERN, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PROFILE_BYTES, MAX_RESULTS, MAX_PHOTOS, socialProfile, isResultCategory, normalizeName, phraseKey, type Profile } from '../../packages/shared/profile';
+import { optionalSections, resultDestination, uniqueKeywords, validDisplayUrl, validSearchPhrase, DISPLAY_URL_PATTERN, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PROFILE_BYTES, MAX_RESULTS, MAX_PHOTOS, socialProfile, isResultCategory, normalizeName, phraseKey, type Profile } from '../../packages/shared/profile';
 import { blockedName, blockedText } from '../../packages/shared/moderation';
 
 export class ApiError extends Error {
@@ -105,6 +105,16 @@ export function profileInput(value: unknown): Profile {
       description: field(panel.description, 'Panel description', 600, true),
       ...(panel.subtitle !== undefined && panel.subtitle !== '' ? { subtitle: field(panel.subtitle, 'Panel subtitle', 100) } : {}),
     };
+    if (panel.website !== undefined && panel.website !== '') {
+      const website = displayUrl(panel.website, 'Website');
+      if (!resultDestination(website)) invalid('Enter a public website address.');
+      profile.panel.website = website;
+    }
+    if (panel.hiddenSections !== undefined) {
+      const hidden = panel.hiddenSections;
+      if (!Array.isArray(hidden) || hidden.some(key => !optionalSections.includes(key))) invalid('Unknown profile section.');
+      profile.panel.hiddenSections = optionalSections.filter(key => hidden.includes(key));
+    }
     if (panel.photoCredit !== undefined && panel.photoCredit !== '') profile.panel.photoCredit = field(panel.photoCredit, 'Photo credit', 80);
     if (panel.socialLinks !== undefined) {
       if (!Array.isArray(panel.socialLinks) || panel.socialLinks.length > 10) invalid('Add up to 10 social profiles.');

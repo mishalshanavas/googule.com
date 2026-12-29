@@ -1,21 +1,24 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ADMIN_HEADER } from '../../../packages/shared/admin';
-import { validDisplayUrl, validSearchPhrase, MAX_PROFILE_BYTES, firstName, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PHOTOS, MAX_RESULTS, RESULT_CATEGORIES, normalizeName, profilePath, searchPath, socialProfile, uniqueKeywords, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
+import { validDisplayUrl, validSearchPhrase, MAX_PROFILE_BYTES, firstName, ID_PATTERN, MAX_ALIASES, MAX_NAME_LENGTH, MAX_PHOTOS, MAX_RESULTS, RESULT_CATEGORIES, normalizeName, profilePath, searchPath, uniqueKeywords, type EditProfile, type Lookup, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
 import { copyText, responseData, write } from './api';
 import { Challenge } from './challenge';
-import { resultSite } from './results';
-import { FileUp, ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Download, Check, ChevronDown, Copy, Eye, PenLine, Plus, Save, Search, Trash2, X } from 'lucide-react';
+import { AddFields, type Addition } from './add-fields';
+import { InlineText, TextInput } from './inline-text';
+import { BlockHandle, reorder } from './block-handle';
+import { ResultSource } from './results';
+import { Camera, FileText, Tags, Image as ImageIcon, NotebookText, Ellipsis, CircleCheck, LockKeyhole, FileUp, ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Download, Check, ChevronDown, Copy, Eye, PenLine, Plus, Save, Search, Trash2, X } from 'lucide-react';
 import { ProfileAssistant } from './profile-assistant';
 import { PlayfulPicker } from './playful-picker';
 import { playfulResults, type DraftPreview, type DraftPhoto } from '../../../packages/shared/profile-draft';
 import { creationMode, type CreationMode } from './creation-methods';
-import { ProfileResults } from './profile-results';
-import { PanelFields, validateSocialLinks } from './panel-fields';
+import { ProfileResults, ProfileReview } from './profile-results';
+import { AboutFields, editableLists, MoveButtons, PanelFields, validatePanelFields } from './panel-fields';
 import { demoProfiles, sampleName } from '../../../packages/shared/demo-profiles';
-import { ProfileTabs, TabPanel, profileTabs, type ProfileSection } from './profile-tabs';
-import { CreationOptions, ExamplePreview, ProfileDashboard } from './profile-dashboard';
+import { ProfileTabs, profileTabs, type ProfileSection } from './profile-tabs';
+import { CreationOptions, ExampleActions, ProfileDashboard } from './profile-dashboard';
 import { hasResultContent, parseBrowserDraft, profileText, remapPhotos, type BrowserDraft } from './editor-state';
 
 const draftKey = 'googule-create-draft-v1';
@@ -26,7 +29,6 @@ function readDraft(): BrowserDraft | undefined {
 }
 
 const emptyResult: Result = { title: '', displayUrl: '', snippet: '' };
-const emptyPanel: Panel = { title: '', description: '' };
 
 function suggestedThumbnails(results: Result[], count: number) {
   if (!count) return results;
@@ -35,7 +37,7 @@ function suggestedThumbnails(results: Result[], count: number) {
   return results.map((result, index) => {
     if (index === 0) return { ...result, thumbnail: 0 };
     if (index === feature && count > 1) return { ...result, thumbnail: count - 1 };
-    if (result.category === 'news') return { ...result, thumbnail: ++story % count };
+    if (result.category === 'news' || result.category === 'stories') return { ...result, thumbnail: ++story % count };
     return result;
   });
 }
@@ -88,7 +90,6 @@ export function Editor({ editing = false, admin, examplePhotos }: {
 }) {
   const [mode, setMode] = useState<CreationMode>('manual');
   const [section, setSection] = useState<ProfileSection>('identity');
-  const nextTab = profileTabs[profileTabs.findIndex(tab => tab.id === section) + 1];
   const [source, setSource] = useState('');
   const [savedDraft, setSavedDraft] = useState<string>();
   const [draftNotice, setDraftNotice] = useState('');
@@ -98,12 +99,10 @@ export function Editor({ editing = false, admin, examplePhotos }: {
   const [suggestions, setSuggestions] = useState<DraftPhoto[]>([]);
   const [gallery, setGallery] = useState<(number | string)[]>([]);
   const [draftOrigin, setDraftOrigin] = useState<'ai' | 'import'>();
-  const generated = !!draftOrigin;
   const autoThumbnails = useRef(false);
-  const [active, setActive] = useState(editing ? -1 : 0);
-  const [mobilePreview, setMobilePreview] = useState(false);
+  const [active, setActive] = useState(-1);
+  const [optionsOpen, setOptionsOpen] = useState(-1);
   const hiddenPanel = useRef<Panel | undefined>(undefined);
-  const livePane = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = useState('');
   const [importError, setImportError] = useState('');
   const [assisting, setAssisting] = useState(false);
@@ -127,6 +126,15 @@ export function Editor({ editing = false, admin, examplePhotos }: {
   const [message, setMessage] = useState('');
   const [link, setLink] = useState('');
   const [availability, setAvailability] = useState<Lookup['status'] | 'checking' | 'unknown'>();
+  useEffect(() => {
+    if ((!message && !draftNotice) || link) return;
+    const timer = window.setTimeout(() => {
+      setMessage('');
+      setDraftNotice('');
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [draftNotice, message, link]);
+
   const initialToken = useRef<string | null>(null);
   const query = normalizeName(name);
   const invalidPhrase = !!query && !validSearchPhrase(query);
@@ -215,7 +223,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
         setKeywords(data.aliases ?? []);
         setTagText('');
         setProfile(data.profile);
-        setActive(data.profile.results.length === 1 ? 0 : -1);
+        setActive(-1);
       } catch (err) {
         if (!controller.signal.aborted) setError((err as Error).message);
       } finally {
@@ -252,7 +260,8 @@ export function Editor({ editing = false, admin, examplePhotos }: {
       setActive(-1);
       setFilter('');
       setError('');
-      setMessage('Maple Quill is an editable example. Choose an available name before publishing.');
+      setMessage('');
+      window.scrollTo(0, 0);
     } catch {
       if (!signal?.aborted) setImportError('Could not load the example. Try again.');
     } finally {
@@ -269,19 +278,28 @@ export function Editor({ editing = false, admin, examplePhotos }: {
       position === index ? { ...result, [key]: value } : result) }));
   }
 
-  function moveResult(index: number, direction: -1 | 1) {
-    const results = [...profile.results];
-    const target = index + direction;
-    [results[index], results[target]] = [results[target], results[index]];
+  function moveResult(index: number, target: number) {
     setDraftNotice('');
-    setProfile({ ...profile, results });
+    setProfile({ ...profile, results: reorder(profile.results, index, target) });
     setFilter('');
-    setActive(target);
+    setActive(active === index ? target : -1);
+    setOptionsOpen(optionsOpen === index ? target : -1);
+    setMessage('Moved result to position ' + (target + 1) + '.');
   }
 
   function setPanel<K extends keyof Panel>(key: K, value: Panel[K]) {
     setDraftNotice('');
-    setProfile((current) => ({ ...current, panel: { ...(current.panel ?? emptyPanel), [key]: value } }));
+    const fallback = panelBase();
+    hiddenPanel.current = undefined;
+    setProfile(current => {
+      const next = { ...(current.panel ?? fallback), [key]: value };
+      // Removing the final item should not bring the automatic suggestions back.
+      if ((key === 'questions' || key === 'relatedSearches' || key === 'socialLinks') &&
+          Array.isArray(value) && !value.length && !next.hiddenSections?.includes(key)) {
+        next.hiddenSections = [...(next.hiddenSections ?? []), key];
+      }
+      return { ...current, panel: next };
+    });
   }
 
   function changePhotos(next: (number | string)[]) {
@@ -298,13 +316,18 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     autoThumbnails.current = false;
     const order = gallery.map((_, i) => i).filter(i => i !== index);
     if (makeMain) order.unshift(index);
+    orderPhotos(order);
+  }
+
+  function orderPhotos(order: number[]) {
+    autoThumbnails.current = false;
     changePhotos(order.map(i => gallery[i]));
     setProfile(current => ({ ...current, results: remapPhotos(current.results, order) }));
   }
 
-  async function choosePhotos(files: File[]) {
+  async function choosePhotos(files: File[], replace?: number) {
     if (!files.length || processing || busy) return;
-    if (gallery.length + files.length > MAX_PHOTOS) {
+    if (replace === undefined && gallery.length + files.length > MAX_PHOTOS) {
       setError('Choose up to ' + MAX_PHOTOS + ' photos in total.');
       return;
     }
@@ -312,7 +335,9 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     try {
       const next = [...gallery];
       for (const file of files) {
-        next.push(await photoBase64(await webp(file)));
+        const image = await photoBase64(await webp(file));
+        if (replace === undefined) next.push(image);
+        else next[replace] = image;
       }
       changePhotos(next);
     } catch (err) { setError((err as Error).message); }
@@ -325,18 +350,25 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     if (review && (event.nativeEvent as SubmitEvent).submitter === null) return;
     if (!review && (taken || tagError || !profile.results.length)) {
       const target = taken || tagError ? 'identity' : 'results';
+      if (tagError) document.querySelector('#keywords')?.setAttribute('open', '');
       setSection(target);
       requestAnimationFrame(() => document.querySelector<HTMLElement>(
-        taken ? '#profile-name' : tagError ? '#search-tags' : '#results .result-tools button')?.focus());
+        taken ? '#profile-name' : tagError ? '#search-tags' : '#add-result')?.focus());
       return;
     }
     if (!review) {
       for (const field of event.currentTarget.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
         'input:not([type=file],[type=checkbox],[type=search]), textarea')) {
+        // Untouched suggestions are derived for display and are not part of the submitted profile.
+        if (field.closest('[data-automatic]')) {
+          field.setCustomValidity('');
+          continue;
+        }
         const text = field.value.trim();
         const invalidText = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(field instanceof HTMLTextAreaElement ? text.replace(/[\r\n]/g, '') : text);
         field.setCustomValidity(field.required && !text ? 'Enter some text.' :
           field.value && !text ? 'Enter text or clear this field.' :
+          field.maxLength >= 0 && text.length > field.maxLength ? 'Shorten this field to ' + field.maxLength + ' characters.' :
           invalidText ? 'Remove invisible control characters.' : '');
       }
       const nameInput = event.currentTarget.querySelector<HTMLInputElement>('#profile-name');
@@ -344,19 +376,21 @@ export function Editor({ editing = false, admin, examplePhotos }: {
       for (const input of event.currentTarget.querySelectorAll<HTMLInputElement>('input[id^="url-"]')) {
         if (!validDisplayUrl(input.value.trim())) input.setCustomValidity('Enter a valid domain or web address.');
       }
-      validateSocialLinks(event.currentTarget);
+      validatePanelFields(event.currentTarget);
       const invalid = event.currentTarget.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:invalid, textarea:invalid');
       if (invalid) {
         setFilter('');
-        const row = invalid.closest<HTMLElement>('.result-record');
+        const row = invalid.closest<HTMLElement>('[data-result-index]');
         if (row) {
           row.hidden = false;
-          setActive(Number(row.dataset.index));
+          const index = Number(row.dataset.resultIndex);
+          setActive(index);
+          if (invalid.closest('.extra-fields')) setOptionsOpen(index);
         }
         for (let details = invalid.closest('details'); details; details = details.parentElement?.closest('details') ?? null) {
           details.open = true;
         }
-        const parent = invalid.closest('[role=tabpanel]');
+        const parent = invalid.closest('.preview-block,.editable-section');
         const tab = profileTabs.find(item => item.id === parent?.id);
         if (tab) setSection(tab.id);
         requestAnimationFrame(() => {
@@ -425,10 +459,9 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     ? '/api/photo' + searchPath(edit?.name ?? name).slice(7) + '&index=' + item + '&v=' + edit?.revision
     : 'data:image/webp;base64,' + item);
 
-  const title = link ? 'Profile published' : review ? 'Review profile' : editing ? 'Edit profile' : mode === 'import' ? 'Import JSON' : 'Create a profile';
+  const title = link ? 'Profile published' : review ? 'Review profile' : editing ? 'Edit profile' : mode === 'import' ? 'Import JSON' : mode === 'ai' ? 'Googule AI' : 'New profile';
   const status = query && !invalidPhrase && !editing ? (checkedName === query && availability ? availability : 'checking') : undefined;
   const taken = status === 'published' || status === 'unavailable';
-  const canSave = profile.results.length > 0 && !!query && !invalidPhrase && !oversized && !assisting && !busy && !processing && !taken && !tagError && status !== 'checking' && !link && (editing || !!challenge);
   const publicUrl = profilePath(edit?.name ?? name);
   const availabilityText = {
     checking: 'Checking availability…',
@@ -437,6 +470,33 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     unavailable: 'Unavailable. Try a more specific name.',
     unknown: 'Availability will be checked when you publish.',
   };
+
+  const nameProblem = !query ? 'Enter a name or topic.' :
+    invalidPhrase ? 'Use letters or numbers and remove any leading #.' :
+    taken ? availabilityText[status] : '';
+  const blocker = busy ? undefined :
+    processing ? { text: 'Finishing photo processing…' } :
+    assisting ? { text: 'Finishing your draft…' } :
+    nameProblem ? { text: nameProblem, target: 'profile-name', action: 'Edit name' } :
+    tagError ? { text: tagError, target: 'search-tags', action: 'Edit keywords' } :
+    !profile.results.length ? { text: 'Add a search result to continue.', target: 'results', action: 'Add result' } :
+    oversized ? { text: 'Profile exceeds 12 KiB. Shorten text or remove a result.', target: 'results', action: 'Edit results' } :
+    status === 'checking' ? { text: 'Checking name availability…' } :
+    !editing && !challenge ? { text: 'Complete verification to publish.', target: 'verification', action: 'Go to verification' } :
+    undefined;
+  const canSave = !busy && !link && !blocker;
+
+  function fixBlocker() {
+    const target = blocker?.target;
+    if (!target) return;
+    if (target === 'search-tags') return answerPrompt('identity', '#search-tags');
+    if (target === 'results') return answerPrompt('results', '#add-result');
+    if (target === 'profile-name') return answerPrompt('identity', '#profile-name');
+    const field = document.getElementById(target);
+    field?.closest('details')?.setAttribute('open', '');
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: 'center' });
+  }
 
   async function importFile(file: File) {
     if (!loaded || busy || processing || assisting) return;
@@ -489,7 +549,6 @@ export function Editor({ editing = false, admin, examplePhotos }: {
       if ((populated || hiddenPanel.current || suggestions.length || name || source || gallery.length || keywords.length || tagText) &&
           !window.confirm('Replace your current work with the saved draft?')) return;
       savedVersion.current = draft.version;
-      setMobilePreview(false);
       setName(draft.name);
       setSource(draft.source);
       setProfile(draft.profile);
@@ -502,7 +561,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
       autoThumbnails.current = draft.autoThumbnails;
       hiddenPanel.current = draft.hiddenPanel;
       setSavedDraft(draft.name);
-      setSection(draft.section);
+      setSection(draft.section === 'results' ? 'identity' : draft.section);
       setMode(draft.mode);
       setReview(false);
       setActive(draft.profile.results.findIndex(item => !item.title.trim() || !item.displayUrl.trim() || !item.snippet.trim()));
@@ -547,7 +606,6 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     setMessage('');
     setDraftNotice('');
     setImportError('');
-    setMobilePreview(false);
     setLinkedSources(draft.linkedSources ?? []);
     setSuggestions(draft.photos ?? []);
     const selected = draft.photos?.length === 1 ? [draft.photos[0].base64] : [];
@@ -556,7 +614,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     setDraftOrigin(origin);
     autoThumbnails.current = origin === 'ai';
     setSection('identity');
-    setReview(true);
+    setReview(false);
     setName(draft.name);
     hiddenPanel.current = undefined;
     // JSON imports contain text only. A previous gallery index cannot identify a new photo.
@@ -571,10 +629,11 @@ export function Editor({ editing = false, admin, examplePhotos }: {
   function addResult(result: Result, expand = true) {
     const first = profile.results[0];
     const blank = profile.results.length === 1 && !hasResultContent(first);
-    const results = blank && result.title ? [result] : [...profile.results, result];
+    const results = blank && hasResultContent(result) ? [result] : [...profile.results, result];
     setDraftNotice('');
     setProfile({ ...profile, results });
     setFilter('');
+    setOptionsOpen(-1);
     if (!expand) setActive(-1);
     else if (!review) {
       setActive(results.length - 1);
@@ -598,18 +657,18 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     }) }));
   }
 
-  const nameField = <div className="editor-field">
+  const nameField = <div className={manual ? "document-title" : "editor-field"}>
     <div className="editor-row">
       <label htmlFor="profile-name">Name or topic{!manual && ' (optional)'}</label>
       <span id="availability" role="status">{editing ? (query !== normalizeName(edit?.name ?? '') && 'Original link stays active') : invalidPhrase ? 'Use letters or numbers without a leading # or invisible characters.' : status && availabilityText[status]}</span>
     </div>
-    <input id="profile-name" aria-describedby="availability" aria-invalid={taken || invalidPhrase} placeholder={manual ? 'Enter a name or topic' : 'Use the name from my link or bio'}
+    <input id="profile-name" autoComplete="off" onFocus={() => setSection('identity')} aria-describedby="availability" aria-invalid={taken || invalidPhrase} placeholder={manual ? 'Untitled profile' : 'Use the name from my link or bio'}
       required={manual} pattern={/^(?!\s*#).*[\p{L}\p{N}].*$/u.source}
       disabled={assisting || busy} maxLength={MAX_NAME_LENGTH} value={name} onChange={event => changeName(event.target.value)} />
   </div>;
   const tagsField = <div className="editor-field search-tags">
     <div className="editor-row">
-      <label htmlFor="search-tags">Additional keywords</label>
+      <label htmlFor="search-tags">Keywords <small>(optional)</small></label>
       <span>{aliases.length} / {MAX_ALIASES}</span>
     </div>
     <div className="keyword-entry">
@@ -626,7 +685,7 @@ export function Editor({ editing = false, admin, examplePhotos }: {
         disabled={busy || assisting || !!tagError || aliases.length === savedKeywords.length}>Add keyword</button>
     </div>
     <p id="tag-help">{tagText.trim() && aliases.length === savedKeywords.length
-      ? 'This name or keyword is already included.' : 'Separate search phrases with commas.'}</p>
+      ? 'This name or keyword is already included.' : 'Separate keywords with commas.'}</p>
     {savedKeywords.length > 0 && <div className="keyword-list">
       {savedKeywords.map(keyword => <span key={keyword}>
         <button type="button" disabled={busy || assisting || !!tagText.trim()} aria-label={'Edit keyword ' + keyword}
@@ -657,12 +716,20 @@ export function Editor({ editing = false, admin, examplePhotos }: {
     </div>
     {processing && <p role="status">Resizing photos…</p>}
     {!!gallery.length && <div className="photo-strip">
-      {pictures.map((src, index) => <div key={index}>
+      {pictures.map((src, index) => <div key={index} data-group="photos" data-position={index}>
+        <BlockHandle group="photos" label={'photo ' + (index + 1)} index={index} count={pictures.length}
+          move={target => orderPhotos(reorder(gallery.map((_, i) => i), index, target))}/>
         <img src={src} alt={'Profile photo ' + (index + 1)} />
         <button type="button" className="delete-photo" aria-label={'Remove photo ' + (index + 1)} disabled={processing || busy}
           onClick={() => rearrangePhotos(index, false)}><X size={16}/></button>
         {index === 0 ? <span>Main photo</span> : <button type="button" disabled={processing || busy}
           onClick={() => rearrangePhotos(index, true)}>Make main</button>}
+        <div className="photo-changes">
+          <label>Replace<input type="file" className="sr-only" aria-label={'Replace photo ' + (index + 1)}
+            accept="image/jpeg,image/png,image/webp,image/avif" disabled={processing || busy}
+            onChange={event => { void choosePhotos(Array.from(event.target.files ?? []), index); event.target.value = ''; }}/></label>
+          <MoveButtons items={gallery.map((_, i) => i)} index={index} label={'photo ' + (index + 1)} change={orderPhotos}/>
+        </div>
       </div>)}
     </div>}
     {gallery.length < MAX_PHOTOS && suggestions.some(item => !gallery.includes(item.base64)) && <>
@@ -697,227 +764,442 @@ export function Editor({ editing = false, admin, examplePhotos }: {
       setError('');
     }} />;
 
-  const showLive = loaded && !review && !link && (!editing || !!edit);
-  const showSample = !editing && !populated && !pictures.length && !!examplePhotos;
-  function followResult(index: number) {
-    const pane = livePane.current;
-    if (!pane) return;
-    const card = pane.querySelector<HTMLElement>('[data-result-index="' + index + '"]');
-    pane.scrollTop = card ? card.offsetTop : 0;
-  }
-  useEffect(() => { if (showLive) followResult(section === 'results' ? active : -1); }, [active, section, showLive]);
-
-  function editResult(index: number) {
-    setMobilePreview(false);
-    setMode('manual');
+  const building = loaded && !review && !link && (!editing || !!edit);
+  function editResult(index: number, field = 'title', options = false) {
     setSection('results');
     setFilter('');
+    setOptionsOpen(options ? index : -1);
     setActive(index);
     requestAnimationFrame(() => {
-      const input = document.getElementById('title-' + index);
+      const input = document.getElementById(field + '-' + index);
       input?.focus({ preventScroll: true });
-      input?.scrollIntoView({ block: 'center' });
+      input?.scrollIntoView({ block: 'nearest' });
     });
   }
 
-  function togglePanel(enabled: boolean) {
+  function panelBase(): Panel {
+    return panel ?? hiddenPanel.current ?? { title: name.trim(), description: profile.results[0]?.snippet ?? '' };
+  }
+
+  function hidePanel() {
+    hiddenPanel.current = panel;
+    setProfile({ ...profile, panel: undefined });
     setDraftNotice('');
-    const restored = hiddenPanel.current ?? { ...emptyPanel, title: name.trim() };
-    hiddenPanel.current = enabled ? undefined : panel;
-    setProfile({ ...profile, panel: enabled ? restored : undefined });
+    openBlock('panel');
+  }
+
+  const defaults = editableLists(profile, name.trim());
+
+  function addField(field: Addition) {
+    setFilter('');
+    setMessage('');
+    setDraftNotice('');
+    if (field === 'keywords') return openBlock('keywords', '#search-tags');
+    if (field === 'photo') {
+      document.getElementById('profile-photo')?.click();
+      return;
+    }
+    if (field === 'playful') return openBlock('playful', 'select');
+    if (field === 'result' || field === 'featured' || field === 'stories' || field === 'news') {
+      return addResult({ ...emptyResult, ...(field === 'featured' ? { featured: true } :
+        field === 'result' ? {} : { category: field }) });
+    }
+    const next = { ...panelBase() };
+    const lists = !panel && hiddenPanel.current ? editableLists({ ...profile, panel: next }, name.trim()) : defaults;
+    if (next.hiddenSections) next.hiddenSections = next.hiddenSections.filter(key => key !== field);
+    let selector: string;
+    let tab: ProfileSection = 'panel';
+    switch (field) {
+      case 'facts':
+        next.facts = [...(next.facts ?? []), { label: '', value: '' }];
+        selector = '[aria-label="Fact ' + next.facts.length + ' label"]';
+        break;
+      case 'questions':
+        next.questions = [...lists.questions, { question: '', answer: '' }];
+        selector = '[aria-label="Question ' + next.questions.length + '"]';
+        tab = 'questions';
+        break;
+      case 'socialLinks':
+        next.socialLinks = [...lists.socialLinks, ''];
+        selector = '[aria-label="Social profile ' + next.socialLinks.length + '"]';
+        tab = 'links';
+        break;
+      case 'relatedSearches':
+        next.relatedSearches = [...lists.relatedSearches, ''];
+        selector = '[aria-label="Related search ' + next.relatedSearches.length + '"]';
+        tab = 'links';
+        break;
+      case 'subtitle': next.subtitle ??= ''; selector = '#profile-subtitle'; break;
+      case 'source': next.source ??= ''; selector = '#panel-source'; break;
+      case 'photoCredit': next.photoCredit ??= ''; selector = '#photo-credit'; tab = 'photo'; break;
+      case 'website': next.website ??= ''; selector = '#profile-website'; break;
+      case 'description': selector = '#about-description'; break;
+    }
+    hiddenPanel.current = undefined;
+    setProfile({ ...profile, panel: next });
+    answerPrompt(tab, selector);
+  }
+
+  function openBlock(id: string, selector?: string) {
+    setFilter('');
+    requestAnimationFrame(() => {
+      const target = document.getElementById(id);
+      if (!target) return;
+      if (target instanceof HTMLDetailsElement) target.open = true;
+      const field = (selector && target.querySelector<HTMLElement>(selector)) ||
+        (target instanceof HTMLDetailsElement ? target.querySelector('summary') : target);
+      field?.focus({ preventScroll: true });
+      (selector && field ? field : target).scrollIntoView({ block: selector ? 'center' : 'start' });
+    });
   }
 
   function switchSection(id: ProfileSection) {
     setSection(id);
     setMessage('');
-    requestAnimationFrame(() => {
-      document.getElementById('tab-' + id)?.focus({ preventScroll: true });
-      document.querySelector('.profile-tabs')?.scrollIntoView({ block: 'nearest' });
-      followResult(id === 'results' ? active : -1);
-    });
+    if (id === 'links' && !document.getElementById('links')) return addField('socialLinks');
+    if (id === 'questions' && !document.getElementById('questions')) return addField('questions');
+    openBlock(id, id === 'identity' ? '#profile-name' : undefined);
   }
 
   function answerPrompt(tab: ProfileSection, selector: string) {
     setSection(tab);
     setReview(false);
     setError('');
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(selector)?.focus());
+    requestAnimationFrame(() => {
+      const field = document.querySelector<HTMLElement>(selector);
+      const block = field?.closest('details');
+      if (block) block.open = true;
+      field?.focus({ preventScroll: true });
+      field?.scrollIntoView({ block: 'nearest' });
+    });
   }
 
-  const prompts = draftOrigin === 'ai' && review && panel && [
-    !panel.subtitle && {
-      question: 'How would you describe your role in one line?',
-      open: () => answerPrompt('panel', '#profile-subtitle'),
-    },
-    facts.length < 2 && {
-      question: 'Which fact about your work should stand out?',
-      open: () => {
-        setPanel('facts', [...facts, { label: '', value: '' }]);
-        answerPrompt('panel', '[aria-label="Fact ' + (facts.length + 1) + ' label"]');
-      },
-    },
-    !panel.socialLinks?.length && !profile.results.some(item => socialProfile(item.displayUrl)) && {
-      question: 'Which public social profile should we link?',
-      open: () => {
-        setPanel('socialLinks', ['']);
-        answerPrompt('links', '[data-social-link]');
-      },
-    },
-    gallery.length > 0 && !panel.photoCredit && {
-      question: 'Who should get photo credit?',
-      open: () => answerPrompt('photo', '#photo-credit'),
-    },
-    !panel.questions?.length && {
-      question: 'What do people often ask about your work?',
-      open: () => {
-        setPanel('questions', [{ question: '', answer: '' }]);
-        answerPrompt('questions', '[aria-label="Question 1"]');
-      },
-    },
-    !panel.relatedSearches?.length && {
-      question: 'What related topic should visitors explore?',
-      open: () => {
-        setPanel('relatedSearches', ['']);
-        answerPrompt('links', '[aria-label="Related search 1"]');
-      },
-    },
-    profile.results.length < MAX_RESULTS && !profile.results.some(item => item.category === 'news') && {
-      question: 'Is there a published news story about you?',
-      open: () => {
-        addResult({ ...emptyResult, category: 'news' });
-        setActive(profile.results.length);
-        answerPrompt('results', '#title-' + profile.results.length);
-      },
-    },
+  const prompts = draftOrigin === 'ai' && panel && [
+    !panel.subtitle && { question: 'How would you describe your role in one line?', open: () => addField('subtitle') },
+    facts.length < 2 && { question: 'Which fact about your work should stand out?', open: () => addField('facts') },
+    !defaults.socialLinks.length && { question: 'Which public social profile should we link?', open: () => addField('socialLinks') },
+    gallery.length > 0 && !panel.photoCredit && { question: 'Who should get photo credit?', open: () => addField('photoCredit') },
+    !panel.questions?.length && { question: 'What do people often ask about your work?', open: () => addField('questions') },
+    !panel.relatedSearches?.length && defaults.relatedSearches.length < 6 &&
+      { question: 'What related topic should visitors explore?', open: () => addField('relatedSearches') },
+    profile.results.length < MAX_RESULTS && !profile.results.some(item => item.category === 'news') &&
+      { question: 'Is there a published news story about you?', open: () => addField('news') },
   ].filter(item => !!item);
 
-  const displayName = panel?.title && normalizeName(panel.title) === query ? panel.title : name;
-  return <ProfileDashboard canCreate={editing || !!link}>
-      <div className="desk-intro">
-        {admin && <button className="outline-action" type="button" disabled={busy || processing} onClick={admin.back}>
-          <ArrowLeft size={15}/>Profiles</button>}
-        <h1 ref={heading} tabIndex={-1}>{editing && edit && !review && !link ? displayName : title}</h1>
-        <div className="draft-controls">
-          {!editing && loaded && !link && <>
-            {savedDraft !== undefined && <button type="button" className="outline-action" onClick={resumeDraft}
-              disabled={busy || processing || assisting} title={savedDraft || 'Untitled'}>Resume draft</button>}
-            {mode !== 'import' && <button type="button" className="outline-action" onClick={saveDraft}
-              disabled={busy || processing || assisting}><Save size={16}/>Save draft</button>}
-          </>}
-          {populated && query && <button className="outline-action" type="button" onClick={exportFile}
-            title="Download profile text without photos, keywords or private link"><Download size={15}/>Export JSON</button>}
-        </div>
-        {draftNotice && !link && <span className="draft-notice" role="status">{draftNotice}</span>}
+  function resultFields(result: Result, index: number) {
+    const title = <InlineText id={'title-' + index} label="Title" limit={100}
+      placeholder="Page or project title" value={result.title} change={text => setResult(index, 'title', text)} />;
+    const address = <TextInput id={'url-' + index} aria-label="Page URL" required maxLength={180} placeholder="example.com"
+      autoCapitalize="none" spellCheck={false} value={result.displayUrl} change={text => setResult(index, 'displayUrl', text)} />;
+    const snippet = <InlineText id={'snippet-' + index} label="Snippet" multiline limit={320}
+      placeholder="Describe the page in a sentence" value={result.snippet} change={text => setResult(index, 'snippet', text)} />;
+
+    return <div className="card-copy" onClick={event => {
+      const node = event.target as HTMLElement;
+      if (node.closest('.result-thumbnail')) editResult(index, 'thumbnail', true);
+      if (node.closest('.result-source')) document.getElementById('url-' + index)?.focus();
+    }}>
+      {result.thumbnail !== undefined && pictures[result.thumbnail] &&
+        <img className="result-thumbnail" src={pictures[result.thumbnail]} alt=""/>}
+      <ResultSource displayUrl={result.displayUrl} addressField={address} />
+      <h3 className="result-title">{title}</h3>
+      {snippet}
+    </div>;
+  }
+
+  function resultOptions(result: Result, index: number) {
+    return <>
+      <div className="editor-pair extra-fields">
+        <label>Category<select value={result.category ?? ''} onChange={event => {
+          setResult(index, 'category', event.target.value);
+          // Regrouping a story or news card can move it into another list.
+          requestAnimationFrame(() => document.querySelector<HTMLSelectElement>('#options-' + index + ' select')?.focus());
+        }}>
+            <option value="">General</option>
+            {Object.entries(RESULT_CATEGORIES).map(([category, label]) => <option key={category} value={category}>{label}</option>)}
+        </select></label>
+        <label>Date (optional)<input id={'date-' + index} type="date" max="9999-12-31" value={result.date ?? ''} onChange={event => setResult(index, 'date', event.target.value)} /></label>
       </div>
-      {!editing && !review && !link && <CreationOptions mode={mode} disabled={!loaded || busy || assisting || processing}
-        select={next => {
+      <div className="editor-pair extra-fields">
+        <label>Thumbnail
+          <select id={'thumbnail-' + index} value={result.thumbnail ?? ''} disabled={!gallery.length}
+            onChange={event => setResult(index, 'thumbnail', event.target.value === '' ? undefined : Number(event.target.value))}>
+            <option value="">{gallery.length ? 'No thumbnail' : 'Add a photo in Photos'}</option>
+            {gallery.map((_, i) => <option key={i} value={i}>Photo {i + 1}{i === 0 ? ' (main)' : ''}</option>)}
+          </select>
+        </label>
+        <label className="option">
+          <input id={'featured-' + index} type="checkbox" checked={!!result.featured} disabled={!result.featured && featuredCount >= 2}
+            onChange={event => setResult(index, 'featured', event.target.checked || undefined)} />
+          Feature at top ({featuredCount}/2)
+        </label>
+      </div>
+    </>;
+  }
+
+  function resultControls(index: number) {
+    return <>
+      <button type="button" aria-label="Move result up" disabled={index === 0} onClick={() => moveResult(index, index - 1)}><ArrowUp size={16}/></button>
+      <button type="button" aria-label="Move result down" disabled={index === profile.results.length - 1} onClick={() => moveResult(index, index + 1)}><ArrowDown size={16}/></button>
+      <button type="button" aria-label="Remove result" onClick={() => {
+        setDraftNotice('');
+        setProfile({ ...profile, results: profile.results.filter((_, i) => i !== index) });
+        setActive(-1);
+        setFilter('');
+      }}><Trash2 size={16}/></button>
+    </>;
+  }
+
+  const resultTools = <>
+    <div className="result-tools">
+      <h2>Search results</h2>
+      {profile.results.length > 1 && <label className="result-filter"><Search size={15}/>
+        <input type="search" placeholder="Filter results" aria-label="Filter search results"
+          value={filter} onKeyDown={event => {
+            if (event.key === 'Escape') setFilter('');
+          }} onChange={event => { setFilter(event.target.value); setActive(-1); }}/></label>}
+      <button id="add-result" title={profile.results.length + " of " + MAX_RESULTS + " results"} type="button" disabled={profile.results.length >= MAX_RESULTS}
+        onClick={() => addResult({ ...emptyResult })}><Plus size={16}/>Add result</button>
+    </div>
+    {!profile.results.length ? <p role="alert">Add at least one search result.</p> :
+      !matching.some(Boolean) && active < 0 && <p role="status">No matching results. <button type="button" onClick={() => setFilter('')}>Clear filter</button></p>}
+  </>;
+
+  // Keep collapsed inputs mounted so review can validate and reveal any incomplete card.
+  function inlineResult(index: number, content: ReactNode) {
+    const result = profile.results[index];
+    const open = active === index;
+    const empty = !hasResultContent(result);
+    return <div className="inline-result" data-group="results" data-position={index} hidden={!matching[index] && !open}>
+      <BlockHandle group="results" label={'result ' + (index + 1)} index={index} count={profile.results.length}
+        move={target => moveResult(index, target)}/>
+      {!open && !empty && <>
+        <button type="button" className="edit-card" aria-label={'Edit result ' + (index + 1)} onClick={() => editResult(index)}>
+          <PenLine size={15}/>
+        </button>
+        <div className="card-display" onClick={event => {
+          const node = event.target as HTMLElement;
+          if (node.closest('button, [popover]')) return;
+          event.preventDefault();
+          if (node.closest('time')) return editResult(index, 'date', true);
+          if (node.closest('.result-thumbnail')) return editResult(index, 'thumbnail', true);
+          if (node.closest('.feature-label')) return editResult(index, 'featured', true);
+          editResult(index, node.closest('.result-source') ? 'url' : node.closest('.result-snippet') ? 'snippet' : 'title');
+        }}>{content}</div>
+      </>}
+      <div hidden={!open && !empty} className="inline-fields" onFocus={() => {
+        setActive(index);
+        setSection('results');
+      }}>
+        {resultFields(result, index)}
+        <div className="inline-actions">
+          <button type="button" aria-controls={'options-' + index} aria-expanded={optionsOpen === index}
+            onClick={() => {
+              setOptionsOpen(optionsOpen === index ? -1 : index);
+              if (optionsOpen !== index) requestAnimationFrame(() =>
+                document.getElementById('options-' + index)?.scrollIntoView({ block: 'nearest' }));
+            }}>Options<ChevronDown size={15}/></button>
+          {resultControls(index)}
+          <button type="button" className="finish-result" disabled={empty} onClick={() => {
+            setActive(-1);
+            setFilter('');
+            requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-result-index="' + index + '"] .edit-card')?.focus());
+          }}><Check size={15}/>Done</button>
+        </div>
+        <div id={'options-' + index} hidden={optionsOpen !== index}>{resultOptions(result, index)}</div>
+      </div>
+    </div>;
+  }
+
+  function creditField(value: string) {
+    setPanel('photoCredit', value);
+  }
+  const photoFields = <>
+    {photoControls}
+    {!pictures.length && panel?.photoCredit !== undefined && <label>Photo credit
+      <input id="photo-credit" value={panel.photoCredit} maxLength={80} placeholder="Photographer or source"
+        onChange={event => creditField(event.target.value)} />
+    </label>}
+  </>;
+
+  function block(id: string, label: string, fields: ReactNode, icon: ReactNode = <PenLine size={14}/>) {
+    const navigationId = id === 'keywords' ? 'identity' : id;
+    return <details className="preview-block" id={id} key={id} onToggle={event => {
+      const tab = profileTabs.find(item => item.id === navigationId);
+      if (event.currentTarget.open && tab) setSection(tab.id);
+    }}>
+      <summary>{icon}{label}<ChevronDown size={13}/></summary>
+      <div className="block-fields">
+        {fields}
+        <button type="button" className="finish-block" onClick={event => {
+          const details = event.currentTarget.closest('details')!;
+          details.open = false;
+          details.querySelector('summary')?.focus();
+        }}><Check size={15}/>Done</button>
+      </div>
+    </details>;
+  }
+
+  const listProps = { defaults, panel, update: setPanel };
+  const previewEditor = {
+    heading: <>
+      <h2><InlineText id="panel-title" label={panel ? 'Panel title' : 'Profile name'}
+        value={panel?.title ?? name} limit={panel ? 100 : MAX_NAME_LENGTH} placeholder="Profile name"
+        change={text => panel ? setPanel('title', text) : changeName(text)}/></h2>
+      {panel?.subtitle !== undefined && <p><InlineText id="profile-subtitle" label="Subtitle" optional
+        value={panel.subtitle} limit={100} change={text => setPanel('subtitle', text)} /></p>}
+    </>,
+    about: (website?: URL) => panel && <AboutFields panel={panel} website={website} update={setPanel} hide={hidePanel}/>,
+    questions: <PanelFields field="questions" {...listProps}/>,
+    links: panel && <PanelFields field="socialLinks" {...listProps}/>,
+    related: !!(name.trim() || panel?.relatedSearches?.length) && <PanelFields field="relatedSearches" {...listProps}/>,
+    highlights: {
+      result: setResult,
+      fact: (index: number, key: 'value' | 'label', text: string) =>
+        setPanel('facts', facts.map((item, i) => i === index ? { ...item, [key]: text } : item)),
+      photo: (index: number) => document.querySelector<HTMLInputElement>('[aria-label="Replace photo ' + (index + 1) + '"]')?.click(),
+      thumbnail: (index: number, value: number) => setResult(index, 'thumbnail', value),
+      credit: creditField,
+    },
+  };
+
+  const keywordControl = block('keywords', aliases.length ? aliases.join(', ') : 'Add keywords', tagsField, <Tags size={16}/>);
+  const locked = busy || processing || assisting;
+  const navigation = building && <div className="desk-navigation" inert={busy || assisting || processing}>
+      {!editing && <>
+        <h2>Start with</h2>
+        <CreationOptions mode={mode} disabled={busy || assisting || processing} select={next => {
           setMode(next);
-          setMobilePreview(false);
           setImportError('');
           setError('');
           const url = new URL(location.href);
           url.searchParams.set('mode', next);
           url.searchParams.delete('template');
           history.replaceState(history.state, '', url);
-        }} />}
-      {showLive && <aside className={'live-preview' + (mobilePreview ? ' preview-open' : '')} aria-label="Live preview" inert={busy || processing || assisting}>
-        <button type="button" className="toggle-preview" aria-expanded={mobilePreview}
-          onClick={() => { setMobilePreview(!mobilePreview); requestAnimationFrame(() => followResult(section === 'results' ? active : -1)); }}>
-          <Eye size={16}/>{mobilePreview ? 'Hide preview' : showSample ? 'Preview example' : 'Live preview'}
-          <ChevronDown size={16}/>
+        }} />
+      </>}
+      {manual && <>
+        <h2>On this page</h2>
+        <ProfileTabs active={section} select={switchSection} counts={{
+          results: profile.results.filter(hasResultContent).length,
+          photo: gallery.length,
+          questions: panel?.hiddenSections?.includes('questions') ? 0 : defaults.questions.length,
+        }}/>
+      </>}
+      {!editing && examplePhotos && <>
+        <h2>Templates</h2>
+        <ExampleActions photo={examplePhotos[0]} useTemplate={() => {
+          if ((name || source || keywords.length || tagText || hiddenPanel.current || suggestions.length || populated || gallery.length) &&
+              !window.confirm('Replace your current work with the Maple Quill example?')) return;
+          setSection('identity');
+          void loadExample(examplePhotos);
+        }}/>
+      </>}
+    </div>;
+  const canExport = populated && query;
+  const canResume = !editing && loaded && !link && savedDraft !== undefined;
+  const offerResume = canResume && !(name || populated || source || gallery.length || keywords.length || tagText);
+  const toolbar = <div className="desk-intro">
+    {admin && <button type="button" disabled={busy || processing} onClick={admin.back}>
+      <ArrowLeft size={15}/>Profiles</button>}
+    <h1 ref={heading} tabIndex={-1}>
+      {building && <><FileText size={16}/><span>Profiles</span><span className="slash">/</span></>}
+      <strong>{building && manual && name.trim() ? name.trim() : title}</strong>
+    </h1>
+    <div className="draft-controls">
+      {building && manual && <AddFields add={addField} panel={panel} disabled={locked} counts={{
+        photo: gallery.length, result: profile.results.length, featured: featuredCount,
+        facts: facts.length, questions: defaults.questions.length, socialLinks: defaults.socialLinks.length,
+        relatedSearches: defaults.relatedSearches.length,
+      }}/>}
+      {offerResume ? <button type="button" className="outline-action" onClick={resumeDraft}
+        disabled={busy || processing || assisting} title={savedDraft || 'Untitled'}>Resume draft</button> :
+        !editing && loaded && !link && mode !== 'import' &&
+        <button type="button" className="outline-action" aria-label="Save draft" onClick={saveDraft}
+          disabled={busy || processing || assisting}><Save size={15}/>Save draft</button>}
+      {building && manual && <>
+        {editing && <button type="submit" form="profile-form" disabled={locked}><Eye size={16}/>Preview</button>}
+        <button type="submit" form="profile-form" className="solid" aria-label={editing ? undefined : 'Review & publish'} value={editing ? 'save' : 'review'} disabled={locked}>
+          {editing ? busy ? 'Saving…' : 'Save changes' : <>Review<span> & publish</span></>}
         </button>
-        <div className="editor-row"><h2><Eye size={17}/>{showSample ? 'Example profile' : 'Live preview'}</h2><span>{!showSample && name.trim()}</span></div>
-        <div ref={livePane} className="live-body" tabIndex={0} aria-label="Preview of search results">
-          {showSample ? <ExamplePreview pictures={examplePhotos} useTemplate={() => {
-            if ((name || source || keywords.length || tagText || hiddenPanel.current || suggestions.length) &&
-                !window.confirm('Replace your current work with the Maple Quill example?')) return;
-            setSection('identity');
-            setMobilePreview(false);
-            void loadExample(examplePhotos);
-          }}/> : populated || pictures.length ? <ProfileResults preview profile={profile} name={name.trim()} pictures={pictures} onEdit={editResult} /> :
-            <p>Enter a result to see how it will appear in search.</p>}
+      </>}
+      {!offerResume && (canResume || canExport || edit) && <>
+        <button type="button" popoverTarget="draft-menu" title="More actions" aria-label="More actions"><Ellipsis size={18}/></button>
+        <div id="draft-menu" popover="auto" onClick={event => {
+          if ((event.target as Element).closest('button')) event.currentTarget.hidePopover();
+        }}>
+          {edit && <a href={publicUrl} target="_blank" rel="noopener noreferrer">View search</a>}
+          {canResume && <button type="button" onClick={resumeDraft}
+            disabled={busy || processing || assisting} title={savedDraft || 'Untitled'}>Resume draft</button>}
+          {canExport && <button type="button" onClick={exportFile}
+            title="Download profile text without photos, keywords or private link"><Download size={15}/>Export JSON</button>}
         </div>
-      </aside>}
+      </>}
+    </div>
+  </div>;
+  return <ProfileDashboard editing={editing} published={!!link} review={review} toolbar={toolbar} navigation={navigation}>
+      {draftNotice && !link && <span className="draft-notice" role="status">{draftNotice}</span>}
       {importError && <p role="alert">{importError}</p>}
       {!loaded ? <p role="status">Loading…</p> : link ? <section className="published-profile">
-        <p>Your results are online. {gallery.length > 0 && 'Your photos are public.'}</p>
+        <h2><CircleCheck size={18}/>{name.trim()} is live</h2>
+        <p>Anyone can find this profile on Googule. {gallery.length > 0 && 'Your photos are public.'}</p>
         <div className="editor-actions">
           <a className="solid" href={publicUrl} target="_blank" rel="noopener noreferrer">Open search page <ArrowRight size={16}/></a>
           <button onClick={async () => setMessage(await copyText(location.origin + publicUrl))}><Copy size={16}/>Copy search link</button>
         </div>
-        <h2>Private edit link</h2>
-        <p>Save this link to edit your keywords, results, knowledge panel and photo later. Anyone with the link can make changes. Your original search link keeps working if you change the name.</p>
+        <h2><LockKeyhole size={16}/>Private edit link</h2>
+        <p>Keep this link somewhere safe. Anyone who has it can change your profile.</p>
         <input aria-label="Private edit link" id="private-link" readOnly value={link} onFocus={event => event.currentTarget.select()} />
         <div className="editor-actions">
           <button onClick={async () => setMessage(await copyText(link))}><Copy size={16}/>Copy edit link</button>
           <a href={link}>Edit profile <ArrowRight size={16}/></a>
         </div>
         <p role="status">{message}</p>
-      </section> : editing && !edit ? <p role="alert">{error}</p> : <form noValidate onFocus={event => {
-        const field = event.target;
-        if (field.matches('input:not(.sr-only), textarea, select')) {
-          requestAnimationFrame(() => {
-            if (document.activeElement !== field) return;
-            const bounds = field.getBoundingClientRect();
-            const top = Math.max(document.querySelector('.desk-bar')?.getBoundingClientRect().bottom ?? 0, document.querySelector('.live-preview .toggle-preview')?.getBoundingClientRect().bottom ?? 0,
-              mobilePreview && window.innerWidth < 1100 ? livePane.current?.getBoundingClientRect().bottom ?? 0 : 0);
-            const bottom = field.closest('form')?.querySelector(':scope > .editor-actions')?.getBoundingClientRect().top;
-            if (bounds.top < top + 8 || bounds.bottom > (bottom ?? innerHeight - 56) - 8) {
-              field.scrollIntoView({ block: 'center' });
-            }
-          });
-        }
-        const row = field.closest<HTMLElement>('.result-record');
-        if (row) followResult(Number(row.dataset.index));
-        else if (field.closest('#identity, #photo, #panel')) followResult(-1);
-      }} onKeyDown={event => {
+      </section> : editing && !edit ? <p role="alert">{error}</p> : <form id="profile-form" noValidate onKeyDown={event => {
         if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.target instanceof HTMLInputElement &&
-            ((review && event.target.type === 'text') || event.target.type === 'search')) event.preventDefault();
+            ['text', 'search'].includes(event.target.type)) event.preventDefault();
+        if (event.key === 'Escape' && event.target instanceof HTMLElement) {
+          const details = event.target.closest('details.preview-block');
+          if (details instanceof HTMLDetailsElement) {
+            details.open = false;
+            details.querySelector('summary')?.focus();
+          } else if (event.target.closest('.inline-fields')) {
+            setActive(-1);
+            setOptionsOpen(-1);
+          }
+        }
       }} inert={busy || processing || assisting} aria-busy={busy || processing || assisting} onSubmit={save} onChange={() => {
-        setMessage('');
-        setDraftNotice('');
-        setImportError('');
-        setError('');
+        if (message) setMessage('');
+        if (draftNotice) setDraftNotice('');
+        if (importError) setImportError('');
+        if (error) setError('');
       }}>
-        {oversized && <p role="alert">Profile exceeds 12 KiB. Shorten the text or remove results before publishing.</p>}
+        {oversized && !review && <p role="alert">Profile exceeds 12 KiB. Shorten the text or remove results before publishing.</p>}
         {review ? <section className="profile-review">
-          {generated ? nameField : <div className="review-query"><Search size={18}/>{name.trim()}</div>}
-          {tagsField}
-          {generated && <>
-            {prompts && prompts.length > 0 && <div className="draft-prompts">
-              <h2>Complete your profile <small>Optional</small></h2>
-              {prompts.map(item => <button type="button" key={item.question} onClick={item.open} disabled={busy || processing}>
-                {item.question}<ArrowRight size={16}/>
-              </button>)}
-            </div>}
-            {linkedSources.length > 0 && <details className="optional-fields">
-              <summary>Related pages read ({linkedSources.length})<ChevronDown size={15}/></summary>
-              {linkedSources.map(url => <p key={url}><a href={url} rel="noopener noreferrer" target="_blank">{url}</a></p>)}
-            </details>}
-            <h2>Photos <small>{gallery.length} / {MAX_PHOTOS}</small></h2>
-            {draftOrigin === 'ai' && gallery.length < MAX_PHOTOS &&
-              <p>{gallery.length ? 'Which other photos should appear in the gallery?' : 'Which photo should lead your profile?'}</p>}
-            {photoControls}
-            {playfulMenu}
-            {!profile.results.length && <p role="alert">Add at least one search result.</p>}
-          </>}
-          {!generated && (gallery.length > 0 || (publishPhoto && !removal)) && <p>Photos will be public when you {editing ? 'save' : 'publish'}.</p>}
-          <ProfileResults preview profile={profile} pictures={pictures} name={name.trim()} />
-          {!editing && <Challenge key={attempt} action="create" onToken={setChallenge} />}
-          {status === 'checking' && !generated && <p role="status">Checking availability…</p>}
-          {taken && <p role="alert">{availabilityText[status]}</p>}
-          {error && <p role="alert">{error}</p>}
+          <div className="review-query"><Search size={18}/>{name.trim()}</div>
+          {!!aliases.length && <p>Keywords · {aliases.join(', ')}</p>}
+          {(gallery.length > 0 || (publishPhoto && !removal)) && <p>Photos will be public when you {editing ? 'save' : 'publish'}.</p>}
+          <h2 className="review-preview-title"><Eye size={16}/>Search preview</h2>
+          <ProfileReview profile={profile} pictures={pictures} name={name.trim()} />
+          {!editing && <div id="verification" tabIndex={-1}>
+            <Challenge key={attempt} action="create" onToken={setChallenge} />
+          </div>}
           <div className="editor-actions">
+            {error && <p role="alert">{error}</p>}
+            <div id="publish-help" role="status">
+              {blocker && <>{blocker.text} {blocker.target &&
+                <button type="button" onClick={fixBlocker}>{blocker.action}</button>}</>}
+            </div>
             <button type="button" disabled={busy || processing} onClick={() => { setReview(false); setError(''); }}>
-              <PenLine size={16}/>{generated ? 'Edit profile' : 'Back to editor'}
+              <PenLine size={16}/>Back to editor
             </button>
-            <button type="submit" className="solid" disabled={!canSave}>
+            <button type="submit" className="solid" aria-describedby="publish-help" disabled={!canSave}>
               {busy ? 'Saving…' : editing ? 'Save changes' : 'Publish profile'} <Check size={16}/>
             </button>
           </div>
         </section> : <>
           {mode === 'ai' && <section className="identity">
-            <div className="section-caption"><h2>Draft with Googule AI</h2><p>Use a public portfolio or a short bio to generate your first results.</p></div>
+            <div className="section-caption"><h2>Draft with Googule AI</h2><p>Generate your About section, stories and featured cards from a bio or portfolio.</p></div>
             {nameField}
             {tagsField}
           </section>}
@@ -938,143 +1220,55 @@ export function Editor({ editing = false, admin, examplePhotos }: {
             <ArrowLeft size={16}/>Return to your draft
           </button>}
           {manual && <>
-            <ProfileTabs active={section} select={switchSection} />
-            <TabPanel id="identity" active={section}>
-              <div className="section-caption"><h2>Profile details</h2>
-                <p>Choose how people will find your profile on Googule.</p></div>
-              <div className="identity">{nameField}{tagsField}</div>
-            </TabPanel>
-            <TabPanel id="results" active={section}>
-              <div className="result-fields">
-                <div className="editor-row result-tools">
-                  <h2>Search results <small>{profile.results.length} / {MAX_RESULTS}</small></h2>
-                  {profile.results.length > 1 && <label className="result-filter"><Search size={15}/>
-                    <input type="search" placeholder="Filter by title, site or snippet" aria-label="Filter search results"
-                      value={filter} onKeyDown={event => {
-                        if (event.key === 'Escape') setFilter('');
-                      }} onChange={event => { setFilter(event.target.value); setActive(-1); }}/></label>}
-                  <button className="solid" type="button" disabled={profile.results.length >= MAX_RESULTS}
-                    onClick={() => addResult({ ...emptyResult })}><Plus size={16}/>Add result</button>
-                </div>
-                {profile.results.length > 0 && <>
-                  <div className="record-columns" aria-hidden="true"><span>Title</span><span>Source</span><span>Category</span><span>Actions</span></div>
-                  {!matching.some(Boolean) && active < 0 && <p role="status">No matching results. <button type="button" onClick={() => setFilter('')}>Clear filter</button></p>}
-                </>}
-                {profile.results.map((result, index) => <div className="result-record" key={index} data-index={index}
-                  hidden={profile.results.length > 1 && !matching[index] && index !== active}>
-                  <details className="result-entry" open={active === index}>
-                  <summary onClick={event => { event.preventDefault(); setActive(active === index ? -1 : index); }}>
-                    <span><ChevronDown size={15}/>{resultSite(result.displayUrl) && <img alt="" width={16} height={16} src={resultSite(result.displayUrl)?.favicon}/>}
-                      <span>{result.title || 'Result ' + (index + 1)}</span></span>
-                    <span>{result.displayUrl.startsWith('playground.example/') ? 'Playful result' : result.displayUrl || '—'}</span>
-                    <span>{result.category ? RESULT_CATEGORIES[result.category] : 'General'}</span>
-                  </summary>
-                  <div className="editor-fields">
-                    <div className="editor-field">
-                      <label htmlFor={'title-' + index}>Title</label>
-                      <input id={'title-' + index} required pattern={/.*\S.*/.source} maxLength={100} placeholder="Page or project title"
-                        value={result.title} onChange={event => setResult(index, 'title', event.target.value)} />
-                    </div>
-                    <div className="editor-field">
-                      <label htmlFor={'url-' + index}>Page URL</label>
-                      <input id={'url-' + index} required maxLength={180} placeholder="Paste the page URL" autoCapitalize="none" spellCheck={false}
-                        value={result.displayUrl} onChange={event => setResult(index, 'displayUrl', event.target.value)} />
-                    </div>
-                    <div className="editor-field">
-                      <label htmlFor={'snippet-' + index}>Snippet</label>
-                      <textarea id={'snippet-' + index} required rows={3} maxLength={320} placeholder="What will people find on this page?"
-                        value={result.snippet} onChange={event => setResult(index, 'snippet', event.target.value)} />
-                    </div>
-                    <div className="editor-pair extra-fields">
-                      <label>Category<select value={result.category ?? ''} onChange={event => setResult(index, 'category', event.target.value)}>
-                          <option value="">General</option>
-                          {Object.entries(RESULT_CATEGORIES).map(([category, label]) => <option key={category} value={category}>{label}</option>)}
-                      </select></label>
-                      <label>Date (optional)<input type="date" max="9999-12-31" value={result.date ?? ''} onChange={event => setResult(index, 'date', event.target.value)} /></label>
-                    </div>
-                    <div className="editor-pair extra-fields">
-                      <label>Thumbnail
-                        <select value={result.thumbnail ?? ''} disabled={!gallery.length}
-                          onChange={event => setResult(index, 'thumbnail', event.target.value === '' ? undefined : Number(event.target.value))}>
-                          <option value="">{gallery.length ? 'No thumbnail' : 'Add a photo in Photos'}</option>
-                          {gallery.map((_, i) => <option key={i} value={i}>Photo {i + 1}{i === 0 ? ' (main)' : ''}</option>)}
-                        </select>
-                      </label>
-                      <label className="option">
-                        <input type="checkbox" checked={!!result.featured} disabled={!result.featured && featuredCount >= 2}
-                          onChange={event => setResult(index, 'featured', event.target.checked || undefined)} />
-                        Feature at top ({featuredCount}/2)
-                      </label>
-                    </div>
-                  </div>
-                  </details>
-                  <div className="result-controls">
-                    <button type="button" aria-label={'Edit result ' + (index + 1)} onClick={() => editResult(index)}><PenLine size={15}/></button>
-                    <button type="button" aria-label="Move result up" disabled={index === 0} onClick={() => moveResult(index, -1)}><ArrowUp size={16}/></button>
-                    <button type="button" aria-label="Move result down" disabled={index === profile.results.length - 1} onClick={() => moveResult(index, 1)}><ArrowDown size={16}/></button>
-                    <button type="button" aria-label="Remove result" onClick={() => {
-                      setDraftNotice('');
-                      setProfile({ ...profile, results: profile.results.filter((_, i) => i !== index) });
-                      setActive(-1);
-                      setFilter('');
-                    }}><Trash2 size={16}/></button>
-                  </div>
-                </div>)}
-                {!profile.results.length && <p role="alert">Add at least one search result.</p>}
-                {playfulMenu}
-              </div>
-            </TabPanel>
-            <TabPanel id="photo" active={section}>
-              <h2>Photos <small>{gallery.length} / {MAX_PHOTOS}</small></h2>
-              {photoControls}
-              {panel && <label>Photo credit (optional)
-                <input id="photo-credit" value={panel.photoCredit ?? ''} maxLength={80} placeholder="Photographer or source"
-                  onChange={event => setPanel('photoCredit', event.target.value)} />
-              </label>}
-            </TabPanel>
-            <TabPanel id="panel" active={section}>
-              <div className="editor-fields">
-                <label className="option"><input type="checkbox" checked={!!panel} onChange={event => togglePanel(event.target.checked)}/>Show a summary beside the results</label>
-                {panel && <>
-                  <label>Panel title<input required pattern={/.*\S.*/.source} maxLength={100} value={panel.title} onChange={event => setPanel('title', event.target.value)} /></label>
-                  <label>Subtitle (optional)<input id="profile-subtitle" maxLength={100} value={panel.subtitle ?? ''} onChange={event => setPanel('subtitle', event.target.value)} /></label>
-                  <label>Description<textarea required maxLength={600} rows={3} value={panel.description} onChange={event => setPanel('description', event.target.value)} /></label>
-                  <label>Source (optional)<input maxLength={180} value={panel.source ?? ''} onChange={event => setPanel('source', event.target.value)} /></label>
-                  <p>The first two facts appear above the results.</p>
-                  {facts.map((fact, index) => <div className="fact-row" key={index}>
-                    <input aria-label={'Fact ' + (index + 1) + ' label'} placeholder="Fact name" required pattern={/.*\S.*/.source} maxLength={60}
-                      value={fact.label} onChange={event => setPanel('facts', facts.map((item, i) => i === index ? { ...item, label: event.target.value } : item))} />
-                    <input aria-label={'Fact ' + (index + 1) + ' value'} placeholder={fact.label.trim().toLowerCase() === 'location' ? 'City, country' : 'Details'} required pattern={/.*\S.*/.source} maxLength={180}
-                      value={fact.value} onChange={event => setPanel('facts', facts.map((item, i) => i === index ? { ...item, value: event.target.value } : item))} />
-                    <button type="button" aria-label={'Remove fact ' + (index + 1)} onClick={() => setPanel('facts', facts.filter((_, i) => i !== index))}><Trash2 size={16}/></button>
-                  </div>)}
-                  {facts.length < 10 && <button type="button" onClick={() => setPanel('facts', [...facts, { label: '', value: '' }])}><Plus size={16}/>Add fact</button>}
-                </>}
-              </div>
-            </TabPanel>
-            {(['links', 'questions'] as const).map(id => <TabPanel key={id} id={id} active={section}>
-              {panel ? <PanelFields section={id} panel={panel} update={setPanel} /> :
-                <div className="editor-fields">
-                  <p>Set up the About section to add {id === 'links' ? 'social profiles and related searches' : 'questions and answers'}.</p>
-                  <button type="button" className="outline-action" onClick={() => {
-                    togglePanel(true);
-                    switchSection('panel');
-                  }}>Set up About <ArrowRight size={15}/></button>
-                </div>}
-            </TabPanel>)}
-            {error && <p role="alert">{error}</p>}
-            <p role="status">{message}</p>
-            <div className="editor-actions">
-              {editing && <a href={publicUrl} target="_blank" rel="noopener noreferrer">View search</a>}
-              <button className={!editing && !nextTab ? 'solid' : undefined} type="submit" disabled={processing}>
-                <Eye size={17}/>{editing ? 'Preview' : 'Review profile'}
+            <section id="identity" aria-label="Profile">
+              <button className="page-icon" type="button" aria-label="Manage profile photos" title="Manage profile photos"
+                onClick={() => switchSection('photo')}>
+                {pictures.length ? <img src={pictures[0]} alt=""/> :
+                  <svg width="62" height="58" viewBox="0 0 62 58" fill="none" aria-hidden="true">
+                    <rect x="9" y="8" width="46" height="36" rx="6" transform="rotate(-9 32 26)" fill="#b5d9fa" stroke="currentColor" strokeWidth="2"/>
+                    <rect x="5" y="15" width="48" height="36" rx="6" fill="var(--white)" stroke="currentColor" strokeWidth="2.2"/>
+                    <circle cx="20" cy="29" r="4.7" fill="#97c9fa" stroke="currentColor" strokeWidth="1.9"/>
+                    <path d="M11 42c1-9 17-9 18 0Z" fill="#97c9fa" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round"/>
+                    <path d="M34 28h12m-12 6h8m13 1v14m-7-7h14" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round"/>
+                    <circle cx="52" cy="43" r="9" fill="#3091e6" stroke="var(--white)" strokeWidth="2"/>
+                    <path d="M52 39v8m-4-4h8" stroke="white" strokeWidth="1.9" strokeLinecap="round"/>
+                  </svg>}
+                <Camera size={17}/>
               </button>
-              {!editing && nextTab && <button type="button" className="solid"
-                onClick={() => switchSection(nextTab.id)}>Next · {nextTab.label}<ArrowRight size={15}/></button>}
-              {editing && <button className="solid" type="submit" value="save" disabled={processing}>
-                {busy ? 'Saving…' : 'Save changes'} <Check size={16}/>
-              </button>}
-            </div>
+              {nameField}
+              <div className="properties">
+                {keywordControl}
+                {block('photo', gallery.length ? 'Photos (' + gallery.length + ')' : 'Add photos', photoFields, <ImageIcon size={16}/>)}
+                {!panel && <button id="panel" type="button" onClick={() => addField('description')}>
+                  <NotebookText size={16}/>{hiddenPanel.current ? 'Restore About' : 'Add About'}
+                </button>}
+              </div>
+              {prompts && prompts.length > 0 && <details className="draft-prompts">
+                <summary>Suggested additions ({prompts.length}) <small>Optional</small><ChevronDown size={16}/></summary>
+                {prompts.map(item => <button type="button" key={item.question} onClick={item.open} disabled={busy || processing}>
+                  {item.question}<ArrowRight size={16}/>
+                </button>)}
+              </details>}
+              {linkedSources.length > 0 && <details className="optional-fields">
+                <summary>Related pages read ({linkedSources.length})<ChevronDown size={15}/></summary>
+                {linkedSources.map(url => <p key={url}><a href={url} rel="noopener noreferrer" target="_blank">{url}</a></p>)}
+              </details>}
+              {draftOrigin === 'ai' && suggestions.some(item => !gallery.includes(item.base64)) && gallery.length < MAX_PHOTOS &&
+                <button type="button" onClick={() => switchSection('photo')}>Choose suggested photos<ArrowRight size={15}/></button>}
+            </section>
+            <section className="create-results" id="results" tabIndex={-1} aria-label="Search results">
+              {resultTools}
+              <div className="search-main profile-preview" onFocus={event => {
+                const area = event.target.closest('.editable-section')?.id;
+                if (area === 'questions' || area === 'panel') setSection(area);
+                else if (area === 'links' || area === 'related') setSection('links');
+              }} data-filtering={!!filter.trim() || undefined}>
+                <ProfileResults preview profile={profile} pictures={pictures} name={name.trim()} renderResult={inlineResult} editor={previewEditor} />
+              </div>
+              {playfulMenu}
+            </section>
+            {error && <p className="save-error" role="alert">{error}</p>}
+            <p className="save-notice" role="status">{!draftNotice && message}</p>
           </>}
         </>}
       </form>}

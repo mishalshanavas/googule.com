@@ -1,4 +1,4 @@
-import { MAX_PHOTOS, MAX_RESULTS, isResultCategory, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
+import { optionalSections, MAX_PHOTOS, MAX_RESULTS, isResultCategory, type Panel, type Profile, type Result } from '../../../packages/shared/profile';
 import type { DraftPhoto } from '../../../packages/shared/profile-draft';
 import { creationMethods, type CreationMode } from './creation-methods';
 import { profileTabs, type ProfileSection } from './profile-tabs';
@@ -27,6 +27,8 @@ const optional = (value: unknown) => value === undefined || string(value);
 
 function validPanel(panel?: Panel) {
   return panel === undefined || (!!panel && string(panel.title) && string(panel.description) &&
+    optional(panel.website) &&
+    (panel.hiddenSections === undefined || (Array.isArray(panel.hiddenSections) && panel.hiddenSections.every(key => optionalSections.includes(key)))) &&
     optional(panel.subtitle) && optional(panel.source) && optional(panel.photoCredit) &&
     (panel.socialLinks === undefined || strings(panel.socialLinks)) &&
     (panel.relatedSearches === undefined || strings(panel.relatedSearches)) &&

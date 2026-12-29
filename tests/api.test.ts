@@ -1492,3 +1492,18 @@ test('cached debate continuation remains readable when generation is offline', a
   const offline = fixture({ store, debateAI: { async generate() { return argument; }, async matches() { return false; } } });
   assert.deepEqual(await (await offline.request(path, 'POST', {})).json(), { stories: headlines(2) });
 });
+
+test('sections hidden by the creator stay editable and are omitted from public search', async () => {
+  const { create, request } = fixture();
+  const hiddenSections = ['questions', 'socialLinks', 'relatedSearches', 'website'];
+  const panel = { ...example.panel, hiddenSections, website: 'river.studio', socialLinks: ['github.com/river'],
+    relatedSearches: ['River hours'], questions: [{ question: 'Where?', answer: 'Portland' }] };
+  const { id, editLink } = await (await create('River Finch', { profile: { ...example, panel } })).json();
+  for (const path of ['/api/search?q=river+finch', '/api/profile?q=river+finch']) {
+    const { profile } = await (await request(path)).json();
+    assert.deepEqual(profile.panel, { ...example.panel, hiddenSections });
+  }
+  const headers = { 'x-googule-edit-token': new URL(editLink).hash.slice(7) };
+  const saved = await (await request('/api/edit/' + id, 'GET', undefined, undefined, headers)).json();
+  assert.deepEqual(saved.profile.panel, panel);
+});

@@ -65,7 +65,7 @@ function supports(profile: Profile, extras: string[]) {
   if (!extras.length) return true;
   const panel = profile.panel;
   const details = new Set(words([panel?.title, panel?.subtitle, panel?.description,
-    ...(panel?.questions ?? []).flatMap(item => [item.question, item.answer]),
+    ...(panel?.hiddenSections?.includes('questions') ? [] : panel?.questions ?? []).flatMap(item => [item.question, item.answer]),
     ...(panel?.facts ?? []).flatMap(fact => [fact.label, fact.value]),
     ...profile.results.flatMap(result => [result.title, result.snippet])].join(' ')));
   return extras.every(word => details.has(word));

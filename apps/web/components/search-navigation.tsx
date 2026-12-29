@@ -5,7 +5,7 @@ import { RESULT_CATEGORIES, isResultCategory, profilePath, type Result, type Res
 type SearchView = 'all' | 'images' | ResultCategory;
 
 const mainViews = ['all', 'images', 'videos', 'news', 'short-videos', 'shopping'] as const;
-const moreViews = ['maps', 'books'] as const;
+const moreViews = ['maps', 'books', 'stories'] as const;
 const compactViews = [...mainViews.slice(2), ...moreViews];
 
 export const viewLabels = { all: 'All', images: 'Images', ...RESULT_CATEGORIES } as const;
@@ -63,18 +63,18 @@ export function SearchNavigation({ name, view, newest, basePath, onAsk, askOpen,
         aria-controls={askOpen ? 'profile-ask' : undefined} onClick={onAsk}>
         AI Mode
       </button>}
-      {tabs.map((section) => <a key={section} className={'search-tab' + (section === 'maps' || section === 'books' ? ' mobile-section' : '')}
+      {tabs.map((section) => <a key={section} className={'search-tab' + (section === 'maps' || section === 'books' || section === 'stories' ? ' mobile-section' : '')}
         href={searchViewPath(name, section, newest, basePath)}
         aria-current={view === section ? 'page' : undefined}>{viewLabels[section]}</a>)}
     </div>
     <details className="search-menu search-more" name="search-controls">
-      <summary className="search-tab" data-active={view === 'maps' || view === 'books' || undefined}
+      <summary className="search-tab" data-active={view === 'maps' || view === 'books' || view === 'stories' || undefined}
         data-compact-active={view !== 'all' && view !== 'images' || undefined}>
         More<ChevronDown aria-hidden="true" size={14} />
       </summary>
       <div className="search-menu-links">
         {compactViews.map((section) => <a key={section}
-          className={section === 'maps' || section === 'books' ? undefined : 'narrow-tab'}
+          className={section === 'maps' || section === 'books' || section === 'stories' ? undefined : 'narrow-tab'}
           href={searchViewPath(name, section, newest, basePath)}
           aria-current={view === section ? 'page' : undefined}>{viewLabels[section]}</a>)}
       </div>

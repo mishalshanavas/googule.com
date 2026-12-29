@@ -74,7 +74,13 @@ function publicView(name: string, row?: NameRecord): Lookup {
     const favicon = icons?.[destination.hostname];
     return { ...result, url: destination.href, ...(favicon && { favicon }) };
   });
-  return { status: 'published', profile: { ...profile, results }, hasPhoto,
+  // Preserve hidden fields for the owner, but omit them from public responses.
+  const visible = { ...profile, results };
+  if (profile.panel?.hiddenSections?.length) {
+    visible.panel = { ...profile.panel };
+    for (const key of profile.panel.hiddenSections) delete visible.panel[key];
+  }
+  return { status: 'published', profile: visible, hasPhoto,
     ...(hasPhoto && { photoCount: photoKeys(row.entry.photo).length, photoRevision: row.entry.revision }) };
 }
 

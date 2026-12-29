@@ -14,6 +14,7 @@ export const RESULT_CATEGORIES = {
   maps: 'Maps',
   'short-videos': 'Short videos',
   news: 'News',
+  stories: 'Stories',
   books: 'Books',
 } as const;
 
@@ -73,6 +74,11 @@ export function socialProfile(address: string) {
   return { network, href: url.href };
 }
 
+export function canHighlight(result: Result) {
+  return !socialProfile(result.displayUrl) &&
+    !/^(?:home|about(?: me)?|contact(?: me)?|links|portfolio|socials?)$/i.test(result.title.trim());
+}
+
 export interface Result {
   thumbnail?: number;
   featured?: boolean;
@@ -90,7 +96,12 @@ export interface PanelFact {
   value: string;
 }
 
+export const optionalSections = ['questions', 'socialLinks', 'relatedSearches', 'website'] as const;
+export type OptionalSection = typeof optionalSections[number];
+
 export interface Panel {
+  website?: string;
+  hiddenSections?: OptionalSection[];
   title: string;
   subtitle?: string;
   description: string;

@@ -1,4 +1,4 @@
-:root {
+:root, .profile-preview {
   color-scheme: light dark;
   --ink: #202124;
   --muted: #4d5156;
@@ -952,7 +952,7 @@ html:has(.search-header) { scroll-padding-top: 90px; }
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root, .profile-preview {
     --ink: #e8eaf2;
     --muted: #bdc1c6;
     --faint: #9aa0a6;
@@ -979,7 +979,7 @@ html:has(.search-header) { scroll-padding-top: 90px; }
   .wordmark, .wordmark .brand-coral, .wordmark .brand-gold { color: #f1f3f4; }
   .primary { color: #001d35; }
   .result-title a:visited { color: #c58af9; }
-  body:has(.search-header) {
+  body:has(.search-header), .profile-preview {
     --paper: #202124;
     --white: #202229;
     --ink: #ebedf2;
