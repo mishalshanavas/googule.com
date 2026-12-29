@@ -1,8 +1,7 @@
 'use client';
 
 import { ArrowUp, SquarePen, Share2 } from 'lucide-react';
-import { ProfileResults } from './profile-results';
-import { ProfileLinks } from './profile-highlights';
+import { MoreProfileResults, ProfileResults, ResultPages } from './profile-results';
 import { useEffect, useRef, useState } from 'react';
 import { firstName, MAX_NAME_LENGTH, PAGE_SIZE, searchPath } from '../../../packages/shared/profile';
 import { STORIES_PER_PAGE, debateCommand, debatePath, type SearchResponse } from '../../../packages/shared/debate';
@@ -12,7 +11,7 @@ import { Challenge } from './challenge';
 import { copyText, responseData, write } from './api';
 import { DebateOverview, forgetDebate } from './debate';
 import { ProfileAsk } from './profile-ask';
-import { ImageGrid, KnowledgePanel, RelatedSearches, ResultCards } from './results';
+import { ImageGrid, ResultCards } from './results';
 import { SearchNavigation, searchView, searchViewPath, selectResults, viewLabels } from './search-navigation';
 import { SearchOverview } from './search-overview';
 
@@ -363,35 +362,20 @@ export function Search({ examplePhotos }: { examplePhotos: string[] }) {
           <ProfileResults profile={profile} name={profileName} pictures={pictures} results={pageResults}
             newest={newest} newsLink={searchViewPath(profileName, 'news', newest, basePath)}
             action={example && <a className="use-example" href={sampleEditor}><SquarePen size={15} />Use template</a>}/>
-        </> : (profile || web) && <>
-        {showProfile && (profile.panel || pictures.length > 0 || profile.results.some(result => result.featured)) &&
-          <section className="profile-intro" aria-label="Profile overview">
-            <h2>{profile.panel?.title ?? profileName}</h2>
-            {profile.panel?.subtitle && <p>{profile.panel.subtitle}</p>}
-          </section>}
-        <div className="results-grid">
-          <div className="results-column">
-            {askOpen && profile && <ProfileAsk profile={profile} name={name} onClose={toggleAsk} />}
-            {profile && view === 'images' ? <ImageGrid images={pictures.map(url => ({ title: profile.panel?.title ?? name, url, thumb: url }))} /> : <>
-              {results.length > 0 ? <ResultCards pictures={pictures} results={pageResults} start={start} query={name} /> :
-                <p className="result-stats">No results in {viewLabels[view]} for “{name}”.</p>}
-              {showProfile && !profile.panel && <RelatedSearches name={name} />}
-            </>}
-          </div>
-          {showProfile && profile.panel && <aside className="profile-sidebar" aria-label="Profile information">
-            <KnowledgePanel panel={profile.panel} inSearch />
-            <ProfileLinks profile={profile} />
-            <RelatedSearches name={name} panel={profile.panel} />
-          </aside>}
-        </div>
-      </>}
-      {total > 1 && <nav className="pagination pagination-pages" aria-label="Results pages">
-        {page > 1 && <button onClick={() => goToPage(page - 1)}>Previous</button>}
-        {Array.from({ length: total }, (_, index) => index + 1).map(number =>
-          <button key={number} aria-current={number === page ? 'page' : undefined}
-            aria-label={'Page ' + number} onClick={() => goToPage(number)}>{number}</button>)}
-        {page < total && <button onClick={() => goToPage(page + 1)}>Next</button>}
-      </nav>}
+        </> : showProfile ?
+          <MoreProfileResults profile={profile} name={profileName} pictures={pictures}>
+            {askOpen && <ProfileAsk profile={profile} name={name} onClose={toggleAsk} />}
+            <ResultCards pictures={pictures} results={pageResults} start={start} query={name} />
+          </MoreProfileResults> :
+          (profile || web) && <div className="results-grid">
+            <div className="results-column">
+              {askOpen && profile && <ProfileAsk profile={profile} name={name} onClose={toggleAsk} />}
+              {profile && view === 'images' ? <ImageGrid images={pictures.map(url => ({ title: profile.panel?.title ?? name, url, thumb: url }))} /> :
+                results.length > 0 ? <ResultCards pictures={pictures} results={pageResults} start={start} query={name} /> :
+                  <p className="result-stats">No results in {viewLabels[view]} for “{name}”.</p>}
+            </div>
+          </div>}
+      <ResultPages page={page} total={total} goToPage={goToPage}/>
       {profile && <a className="profile-top" href="#search-top"><ArrowUp size={16}/>Back to top</a>}
       {profile && !example && <div id="report-name" className="report" tabIndex={-1}>
         {!reporting && <button className="text-button" onClick={() => { setMessage(''); setReporting(true); }}>Report this name</button>}

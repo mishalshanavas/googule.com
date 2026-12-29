@@ -224,3 +224,21 @@ test('a selected highlight thumbnail takes priority over automatic layout', () =
   assert.match(html, /class="photo-mosaic" data-count="4"/);
   assert.match(html, /class="featured-image" src="\/second"/);
 });
+
+test('profile stories have their own filter and show a readable source for bio-only cards', () => {
+  const story = { title: 'Saturday repair bench', snippet: 'Children patch their own tires.',
+    displayUrl: 'profile.example', category: 'stories' as const, featured: true };
+  const article = { title: 'Local workshop opens', snippet: 'New workshop.',
+    displayUrl: 'paper.example/article', category: 'news' as const };
+  const results = [article, story];
+  assert.equal(searchView(new URLSearchParams('view=stories')), 'stories');
+  assert.deepEqual(selectResults(results, 'stories', false), [story]);
+  assert.deepEqual(selectResults(results, 'news', false), [article]);
+  const highlights = renderToStaticMarkup(createElement(ProfileHighlights, { profile: { results }, pictures: [], label: 'River' }));
+  const cards = renderToStaticMarkup(createElement(ResultCards, { results: [story] }));
+  for (const html of [highlights, cards]) {
+    assert.match(html, /Profile notes/);
+    assert.match(html, /Saturday repair bench/);
+    assert.doesNotMatch(html, /profile\.example/);
+  }
+});

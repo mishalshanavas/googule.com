@@ -150,7 +150,7 @@ a.featured-result:hover strong { text-decoration: underline; text-underline-offs
   background: var(--soft);
   font-size: 14px;
 }
-.profile-links a:hover, .top-stories > a:hover { background: var(--hover); }
+.profile-links a:hover, .top-stories > :is(a, button):hover { background: var(--hover); }
 .top-stories { margin: 30px 0; }
 .top-stories .result-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px; }
 .top-stories .result-card { padding: 12px; border-top: 1px solid var(--line); }
@@ -165,7 +165,8 @@ a.featured-result:hover strong { text-decoration: underline; text-underline-offs
 .top-stories .source-mark { width: 17px; height: 17px; }
 .top-stories .source-mark img { padding: 1px; }
 .top-stories time { display: block; margin-top: 9px; font-size: 13px; }
-.top-stories > a {
+.top-stories > :is(a, button) {
+  border: 0;
   display: block;
   width: min(100%, 340px);
   padding: 10px;
@@ -382,4 +383,51 @@ a.featured-result:hover strong { text-decoration: underline; text-underline-offs
 @media (max-width: 720px) {
   .profile-ai-prompt { font-size: 13px; gap: 10px; padding-block: 12px; }
   .profile-ai-prompt button { padding-inline: 13px; }
+}
+
+.profile-layout :is(.profile-stories, .knowledge-search, .top-stories, .paa) { scroll-margin-top: 96px; }
+.profile-stories { margin: 24px 0; }
+.profile-stories h2 { font-size: 20px; font-weight: 500; }
+.profile-stories .result-card { border-top: 1px solid var(--line); margin-top: 12px; }
+.profile-stories .result-title { font: 400 18px/1.35 Arial, sans-serif; margin: 6px 0; }
+.profile-stories .result-title > span { color: var(--ink); }
+.profile-stories .result-snippet { font: 14px/22px Arial, sans-serif; }
+
+/* Interleave the same About panel with the results in one-column layouts. */
+@container profile (max-width: 780px) {
+  .profile-layout .results-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .profile-layout .results-grid:has(.profile-sidebar) > :is(.results-column, .profile-sidebar) { display: contents; }
+  .profile-layout .results-column > .result-list:first-child { order: -2; }
+  .profile-layout .profile-sidebar .knowledge-search {
+    order: -1;
+    border-block: 1px solid var(--line);
+    padding: 18px 0 12px;
+    margin: 0 0 16px;
+  }
+  .profile-layout .profile-sidebar .knowledge-search h2 { font-size: 20px; }
+  .profile-layout .knowledge-search .knowledge-copy > p { margin-top: 10px; }
+  .profile-layout .knowledge-search .knowledge-copy > dl { margin-top: 12px; }
+}
+@container profile (max-width: 600px) {
+  .profile-layout .profile-highlights[data-pinned]:has(.profile-highlights-end .featured-result) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+  .profile-highlights[data-pinned]:has(.profile-highlights-end .featured-result) .profile-highlights-end { display: contents; }
+  .profile-highlights[data-pinned] :is(.photo-mosaic, dl) { grid-column: 1 / -1; }
+  .profile-highlights[data-pinned] dl { order: 1; }
+  .profile-layout .profile-highlights[data-pinned]:has(.profile-highlights-end .featured-result) .featured-result {
+    display: flex;
+    padding: 12px;
+  }
+  .profile-layout .profile-highlights[data-pinned]:has(.profile-highlights-end .featured-result) .featured-image {
+    height: 84px;
+    width: 100%;
+    border-radius: 9px;
+    margin: 0;
+    object-fit: cover;
+  }
+  .profile-layout .profile-highlights[data-pinned] .featured-result strong { -webkit-line-clamp: 4; }
+  .profile-layout .profile-highlights[data-pinned] .featured-result p { display: -webkit-box; -webkit-line-clamp: 3; }
 }

@@ -13,7 +13,7 @@ export function PlayfulPicker({ name, selected, toggle, disabled, full }: {
   const choice = choices[index];
   const count = choices.filter(selected).length;
   const added = selected(choice);
-  return <details className="playful-results">
+  return <details id="playful" className="playful-results">
     <summary>Playful results {count > 0 && <span>({count} added)</span>} <ChevronDown size={15}/></summary>
     <div className="joke-browser">
       <div className="editor-row">

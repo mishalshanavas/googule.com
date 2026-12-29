@@ -1,5 +1,5 @@
 import { Star, ChevronDown, EllipsisVertical, Globe, Search, X } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { MAX_QUERY_LENGTH } from '../../../packages/shared/debate';
 import { normalizeName, validSearchPhrase, resultDestination, searchPath, type Panel, type PanelFact, type Profile, type Result } from '../../../packages/shared/profile';
 
@@ -32,10 +32,15 @@ export function resultSite(address: string) {
   return sites.get(/^[a-z]{2}\.linkedin\.com$/.test(host) ? 'linkedin.com' : host);
 }
 
-function ResultSource({ displayUrl, favicon, url }: Pick<Result, 'displayUrl' | 'favicon' | 'url'>) {
+export function ResultSource({ displayUrl, favicon, url, addressField }: Pick<Result, 'displayUrl' | 'favicon' | 'url'> & {
+  addressField?: ReactNode;
+}) {
   const aboutId = useId();
   const [failedIcon, setFailedIcon] = useState<string>();
-  if (!url && displayUrl.startsWith('playground.example/')) {
+  if (!addressField && !url && displayUrl === 'profile.example') {
+    return <div className="result-source"><span className="source-name">Profile notes</span></div>;
+  }
+  if (!addressField && !url && displayUrl.startsWith('playground.example/')) {
     return <div className="result-source"><span className="source-name">Playful result</span></div>;
   }
   const parts = displayUrl.trim().replace(/^https?:\/\//i, '').split(/[/?#]/);
@@ -57,10 +62,11 @@ function ResultSource({ displayUrl, favicon, url }: Pick<Result, 'displayUrl' | 
         : monogram || <Globe size={14} />}
     </span>
     <span className="source-text">
-      <span className="source-name">{label || parts[0]}</span>
-      <span className="display-url">{path.join(' › ')}</span>
+      <span className="source-name">{label || parts[0] || 'Page URL'}</span>
+      {addressField ?? <span className="display-url">{path.join(' › ')}</span>}
     </span>
   </>;
+  if (addressField) return <div className="result-source">{identity}</div>;
   return <div className="result-source">
     {url ? <a className="source-link" href={url} target="_blank" rel="noopener noreferrer">{identity}</a> : identity}
     <button type="button" className="source-info" popoverTarget={aboutId} aria-label={'About this result from ' + label}>
@@ -83,7 +89,17 @@ function highlightTerms(text: string, terms: Set<string>) {
     terms.has(part.toLowerCase()) ? <strong key={index}>{part}</strong> : part);
 }
 
-export function ResultCards({ results, start = 0, query = '', pictures = [], compact = false, onEdit, originalResults }: { results: Result[]; originalResults?: Result[]; compact?: boolean; pictures?: string[]; start?: number; query?: string; onEdit?: (index: number) => void }) {
+export type RenderResult = (index: number, content: ReactNode) => ReactNode;
+
+export function ResultCards({ results, start = 0, query = '', pictures = [], compact = false, renderResult, originalResults }: {
+  results: Result[];
+  originalResults?: Result[];
+  compact?: boolean;
+  pictures?: string[];
+  start?: number;
+  query?: string;
+  renderResult?: RenderResult;
+}) {
   const terms = new Set(query.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu));
   return <ol className="result-list" start={start + 1}>
     {results.map((result, index) => {
@@ -92,8 +108,7 @@ export function ResultCards({ results, start = 0, query = '', pictures = [], com
       const date = result.date && Number.isFinite(Date.parse(result.date))
         ? <time dateTime={result.date}>{resultDate.format(new Date(result.date))}</time> : null;
       const originalIndex = originalResults ? originalResults.indexOf(result) : index;
-      return <li className="result-card" key={start + index} data-result-index={onEdit ? originalIndex : undefined}>
-        {onEdit && <button type="button" className="preview-edit" onClick={() => onEdit(originalIndex)} aria-label={'Edit preview result ' + (originalIndex + 1)}>Edit</button>}
+      const content = <>
         {result.featured && <small className="feature-label"><Star size={12}/> Featured</small>}
         {thumbnail && <img className="result-thumbnail" src={thumbnail} alt="" loading="lazy" />}
         {result.displayUrl && <ResultSource displayUrl={result.displayUrl} favicon={result.favicon} url={url} />}
@@ -101,9 +116,12 @@ export function ResultCards({ results, start = 0, query = '', pictures = [], com
           ? <a href={url} target="_blank" rel="noopener noreferrer">{result.title}</a>
           : <span>{result.title}</span>}</h3>
         {compact ? date : (date || result.snippet.trim() !== result.title.trim()) && <p className="result-snippet">
-          {date && <>{date} — </>}
+          {date && <>{date} · </>}
           {highlightTerms(result.snippet, terms)}
         </p>}
+      </>;
+      return <li className="result-card" key={start + index} data-result-index={renderResult ? originalIndex : undefined}>
+        {renderResult ? renderResult(originalIndex, content) : content}
       </li>;
     })}
   </ol>;
@@ -172,8 +190,9 @@ function factQuestion(title: string, fact: PanelFact) {
   }
 }
 
-export function PeopleAlsoAsk({ panel, results }: { panel?: Panel; results: Result[] }) {
-  if (panel?.questions?.length) return <QuestionList questions={panel.questions} />;
+export function profileQuestions(panel: Panel | undefined, results: Result[]) {
+  if (panel?.hiddenSections?.includes('questions')) return [];
+  if (panel?.questions?.length) return panel.questions;
   const lead = results[0];
   const questions: { question: string; answer: string; source?: string; url?: string }[] = [];
   if (panel) {
@@ -184,10 +203,14 @@ export function PeopleAlsoAsk({ panel, results }: { panel?: Panel; results: Resu
       source: panel.source,
     })));
   }
-  if (lead && lead.snippet !== panel?.description) {
+  if (lead?.snippet.trim() && lead.snippet !== panel?.description) {
     questions.push({ question: 'Where can I learn more?', answer: lead.snippet, source: lead.title, url: lead.url ?? resultDestination(lead.displayUrl)?.href });
   }
-  return <QuestionList questions={questions} />;
+  return questions;
+}
+
+export function PeopleAlsoAsk({ panel, results }: { panel?: Panel; results: Result[] }) {
+  return <QuestionList questions={profileQuestions(panel, results)} />;
 }
 
 export function QuestionList({ questions }: { questions: { question: string; answer: string; source?: string; url?: string }[] }) {
@@ -208,13 +231,18 @@ export function QuestionList({ questions }: { questions: { question: string; ans
   </section>;
 }
 
-export function RelatedSearches({ name, panel, newTab }: { name: string; panel?: Panel; newTab?: boolean }) {
+export function relatedTerms(name: string, panel?: Panel) {
   const subject = panel?.title && validSearchPhrase(normalizeName(panel.title), MAX_QUERY_LENGTH) ? panel.title : name;
   const terms = panel?.facts?.map(({ label }) => label.toLowerCase()) ?? [];
   const custom = panel?.relatedSearches?.filter(query => validSearchPhrase(normalizeName(query), MAX_QUERY_LENGTH));
   const related = custom?.length ? [...new Map(custom.map(term => [normalizeName(term), term])).values()] : [...new Set([...terms, 'background', 'interviews', 'photos', 'recent news']
     .map((term) => subject + ' ' + term)
     .filter((query) => validSearchPhrase(normalizeName(query), MAX_QUERY_LENGTH)))].slice(0, 6);
+  return { subject, custom: !!custom?.length, related: panel?.hiddenSections?.includes('relatedSearches') ? [] : related };
+}
+
+export function RelatedSearches({ name, panel, newTab }: { name: string; panel?: Panel; newTab?: boolean }) {
+  const { subject, custom, related } = relatedTerms(name, panel);
   const headingId = useId();
   if (!related.length) return null;
 
@@ -222,7 +250,7 @@ export function RelatedSearches({ name, panel, newTab }: { name: string; panel?:
     <h2 id={headingId}>People also search for</h2>
     <div className="related-list">
       {related.map((query) => <a key={query} href={searchPath(query)} target={newTab ? "_blank" : undefined} rel={newTab ? "noopener noreferrer" : undefined}>
-        <span>{custom?.length ? query : <>{subject} <strong>{query.slice(subject.length + 1)}</strong></>}</span>
+        <span>{custom ? query : <>{subject} <strong>{query.slice(subject.length + 1)}</strong></>}</span>
         <Search size={18} aria-hidden="true" />
       </a>)}
     </div>
