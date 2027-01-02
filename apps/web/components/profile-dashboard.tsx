@@ -59,7 +59,7 @@ export function ProfileDashboard({ children, navigation, toolbar, editing, revie
     setDrawer(false);
     menu.current?.focus();
   }
-  return <div className="profile-editor" data-collapsed={collapsed || undefined} data-drawer={drawer || undefined}
+  return <div className="profile-editor" data-create={!editing || undefined} data-collapsed={collapsed || undefined} data-drawer={drawer || undefined}
     onKeyDown={event => { if (drawer && event.key === 'Escape') closeDrawer(); }}>
     {navigation && <>
       {drawer && <div className="drawer-shade" onClick={closeDrawer}/>}

@@ -1243,6 +1243,38 @@ export function Editor({ editing = false, admin, examplePhotos }: {
                   <NotebookText size={16}/>{hiddenPanel.current ? 'Restore About' : 'Add About'}
                 </button>}
               </div>
+              {draftOrigin === 'ai' && (() => {
+                const sample = demoProfiles[sampleName];
+                const counts = [
+                  ['results', profile.results.filter(hasResultContent).length, sample.results.length],
+                  ['featured cards', profile.results.filter(result => result.featured && hasResultContent(result)).length, sample.results.filter(result => result.featured).length],
+                  ['facts', panel?.facts?.filter(fact => fact.label.trim() && fact.value.trim()).length ?? 0, sample.panel?.facts?.length ?? 0],
+                  ['answered questions', panel?.questions?.filter(item => item.question.trim() && item.answer.trim()).length ?? 0, sample.panel?.questions?.length ?? 0],
+                  ['related searches', panel?.relatedSearches?.filter(term => term.trim()).length ?? 0, sample.panel?.relatedSearches?.length ?? 0],
+                  ['photos', gallery.length, MAX_PHOTOS],
+                  ['published news links', profile.results.filter(result => result.category === 'news' && hasResultContent(result)).length, sample.results.filter(result => result.category === 'news').length],
+                ] as const;
+                const actions = [
+                  ['Add result', () => addField('result'), profile.results.length >= MAX_RESULTS],
+                  ['Add featured card', () => addField('featured'), featuredCount >= 2],
+                  ['Add fact', () => addField('facts'), facts.length >= 10],
+                  ['Add question and answer', () => addField('questions'), defaults.questions.length >= 6],
+                  ['Add related search', () => addField('relatedSearches'), defaults.relatedSearches.length >= 6],
+                  ['Upload or choose photos', () => switchSection('photo'), false],
+                  ['Add published news link', () => addField('news'), profile.results.length >= MAX_RESULTS],
+                ] as const;
+                const gaps = counts.flatMap(([label, count, target], index) =>
+                  count < target ? [{ label, count, target, action: actions[index] }] : []);
+                return gaps.length > 0 && <section className="draft-gaps" aria-label="Complete your AI draft">
+                  <p>Add the missing material to match Maple Quill.</p>
+                  {gaps.map(({ label, count, target, action: [title, open, full] }) =>
+                    <button type="button" key={label} onClick={full ? () => switchSection(
+                      label === 'facts' ? 'panel' : label === 'answered questions' ? 'questions' :
+                        label === 'related searches' ? 'links' : 'results') : open} disabled={locked}>
+                      {full ? 'Review ' + label : title} ({count}/{target})
+                    </button>)}
+                </section>;
+              })()}
               {prompts && prompts.length > 0 && <details className="draft-prompts">
                 <summary>Suggested additions ({prompts.length}) <small>Optional</small><ChevronDown size={16}/></summary>
                 {prompts.map(item => <button type="button" key={item.question} onClick={item.open} disabled={busy || processing}>

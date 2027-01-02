@@ -18,6 +18,7 @@ export function ProfileAsk({ profile, name, onClose }: {
   profile: Profile; name?: string; onClose: () => void;
 }) {
   const [question, setQuestion] = useState('');
+  const [submitted, setSubmitted] = useState('');
   const [answer, setAnswer] = useState<{ text: string; source?: string }>();
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -29,6 +30,7 @@ export function ProfileAsk({ profile, name, onClose }: {
     if (!prompt || request.current) return;
     const abort = new AbortController();
     request.current = abort;
+    setSubmitted(prompt);
     setBusy(true);
     setAnswer(undefined);
 
@@ -62,6 +64,12 @@ export function ProfileAsk({ profile, name, onClose }: {
         <X size={18} aria-hidden="true" />
       </button>
     </div>
+    {submitted && <p className="ai-question">{submitted}</p>}
+    <div className="profile-ask-answer" role="status">
+      {busy && <p>Checking the sources…</p>}
+      {answer && <><p>{answer.text}</p>{answer.source && <span>{answer.source}</span>}</>}
+      {!busy && !answer && profile.panel?.description && <p>{profile.panel.description}</p>}
+    </div>
     <form onSubmit={(event) => { event.preventDefault(); void ask(); }}>
       <input aria-label="Question about this profile"
         placeholder="Ask a follow-up" autoFocus
@@ -70,13 +78,10 @@ export function ProfileAsk({ profile, name, onClose }: {
           request.current = null;
           setBusy(false);
           setQuestion(event.target.value);
+          setSubmitted('');
           setAnswer(undefined);
         }} />
       <button className="primary" type="submit" disabled={busy || !question.trim()}>Ask</button>
     </form>
-    <div className="profile-ask-answer" role="status">
-      {busy && <p>Checking the sources…</p>}
-      {answer && <><p>{answer.text}</p>{answer.source && <span>{answer.source}</span>}</>}
-    </div>
   </section>;
 }

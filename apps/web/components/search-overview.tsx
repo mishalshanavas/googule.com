@@ -1,10 +1,28 @@
-import { ArrowUpRight, Copy, Sparkles } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, Copy, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Profile } from '../../../packages/shared/profile';
 import { promptOnDevice } from './on-device-ai';
 import { sourceExcerpt } from './source-excerpt';
 
-export function SearchOverview({ name, profile, onAsk }: { name: string; profile: Profile; onAsk?: () => void }) {
+export function ProfileSources({ profile, pictures, limit = 3 }: { profile: Profile; pictures: string[]; limit?: number }) {
+  return <aside className="ai-source-panel" aria-label="Profile sources">
+    <h3>Profile sources</h3>
+    {profile.results.filter(result => result.snippet.trim()).slice(0, limit).map((result, index) => {
+      const photo = result.thumbnail === undefined ? undefined : pictures[result.thumbnail];
+      return <article key={index}>
+        {photo && <img src={photo} alt="" loading="lazy" />}
+        <small title={result.displayUrl}>{result.displayUrl.replace(/^https?:\/\//i, '').split('/')[0]}</small>
+        {result.url ? <a href={result.url} target="_blank" rel="noopener noreferrer">{result.title}</a> :
+          <strong>{result.title}</strong>}
+        <p>{sourceExcerpt(result.snippet, 140)}</p>
+      </article>;
+    })}
+  </aside>;
+}
+
+export function SearchOverview({ name, profile, pictures, onAsk }: {
+  name: string; profile: Profile; pictures: string[]; onAsk: () => void;
+}) {
   const [generated, setGenerated] = useState<{ input: string; text: string }>();
   const [copyStatus, setCopyStatus] = useState('');
   const candidates = profile.results;
@@ -19,7 +37,10 @@ export function SearchOverview({ name, profile, onAsk }: { name: string; profile
     },
     sources: sources.map(({ title, snippet }) => ({ title, snippet: sourceExcerpt(snippet, 600) })),
   });
-  const summary = generated?.input === input ? generated.text : undefined;
+  const aiSummary = generated?.input === input ? generated.text : undefined;
+  const summary = aiSummary || profile.panel?.description || sources[0]?.snippet;
+  const [expanded, setExpanded] = useState(false);
+  const facts = profile.panel?.facts?.slice(0, 6) ?? [];
 
   useEffect(() => {
     if (!hasContext) return;
@@ -44,25 +65,32 @@ export function SearchOverview({ name, profile, onAsk }: { name: string; profile
     }
   }
 
-  return <section className="search-overview" aria-labelledby="search-overview-heading">
+  return <section className="search-overview profile-overview" aria-labelledby="search-overview-heading">
     <header className="overview-header">
-      <h2 id="search-overview-heading"><Sparkles size={17} aria-hidden="true" />AI overview</h2>
+      <h2 id="search-overview-heading"><Sparkles size={17} aria-hidden="true" />{aiSummary ? 'AI overview' : 'Profile overview'}</h2>
       <button className="overview-copy search-input-action" type="button"
         onClick={copySummary} aria-label="Copy summary" title="Copy summary"><Copy size={16} aria-hidden="true" /></button>
+      <button className="overview-mode-link" type="button" onClick={onAsk}>
+        AI Mode <ArrowUpRight size={14} aria-hidden="true" />
+      </button>
     </header>
-    <p className="overview-summary">{summary}</p>
+    <div className="profile-ai-grid">
+      <div>
+        <div id="profile-overview-body" className={expanded ? 'overview-content' : 'overview-content overview-collapsed'}>
+          {pictures[0] && <img className="overview-photo" src={pictures[0]} alt={name} />}
+          <p className="overview-summary">{summary}</p>
+          {facts.length > 0 && <><h3>Key facts</h3><ul>{facts.map(({ label, value }, index) =>
+            <li key={index}><strong>{label}</strong> · {value}</li>)}</ul></>}
+        </div>
+        <div className="overview-controls">
+          {(facts.length > 0 || summary.length > 200) && <button type="button" aria-expanded={expanded}
+            aria-controls="profile-overview-body" onClick={() => setExpanded(value => !value)}>
+            {expanded ? 'Show less' : 'Show more'} <ChevronDown size={15} aria-hidden="true" />
+          </button>}
+        </div>
+      </div>
+      <ProfileSources profile={profile} pictures={pictures} limit={expanded ? 3 : 2} />
+    </div>
     {copyStatus && <p className="overview-status" role="status">{copyStatus}</p>}
-    {sources.some(({ url }) => url) && <div className="overview-sources-row">
-      <span>Sources</span>
-      <ul className="overview-sources" aria-label="Overview sources">
-        {sources.map(({ url, title, displayUrl, snippet }) => url &&
-          <li key={snippet}><a href={url} target="_blank" rel="noopener noreferrer" title={title}>
-            {displayUrl.replace(/^(?:https?:\/\/)?(?:www\.)?/i, '').split(/[\s/]/)[0] || title}
-          </a></li>)}
-      </ul>
-    </div>}
-    {onAsk && <button className="overview-ask" type="button" onClick={onAsk}>
-      Ask a follow-up <ArrowUpRight size={16} aria-hidden="true" />
-    </button>}
   </section>;
 }

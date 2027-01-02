@@ -358,6 +358,17 @@
 }
 
 /* Add content from anywhere in the document. */
+.profile-editor[data-create] main:not(:has(.profile-review)) {
+  margin-top:clamp(16px, 3vh, 32px);
+  padding-bottom:48px;
+}
+.profile-editor[data-create] .identity { gap:8px; }
+.profile-editor[data-create] .page-icon { margin-bottom:6px; }
+.profile-editor[data-create] .create-results { margin-top:20px; }
+.profile-editor[data-create] :is(.editor-fields,.editor-pair):not(.profile-preview *) { gap:8px; }
+.draft-gaps { display:flex; flex-wrap:wrap; gap:4px; }
+.draft-gaps p { flex-basis:100%; }
+.profile-editor .draft-gaps button { background:var(--hover); }
 .profile-editor .add-fields { color:var(--ink); }
 #field-picker {
   margin:0; inset:calc(var(--bar) - 6px) clamp(12px,10vw,235px) auto auto;

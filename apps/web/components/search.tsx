@@ -13,7 +13,7 @@ import { DebateOverview, forgetDebate } from './debate';
 import { ProfileAsk } from './profile-ask';
 import { ImageGrid, ResultCards } from './results';
 import { SearchNavigation, searchView, searchViewPath, selectResults, viewLabels } from './search-navigation';
-import { SearchOverview } from './search-overview';
+import { ProfileSources, SearchOverview } from './search-overview';
 
 const webFilters = ['All', 'Web', 'Reference'] as const;
 type WebFilter = typeof webFilters[number];
@@ -350,32 +350,34 @@ export function Search({ examplePhotos }: { examplePhotos: string[] }) {
           href={'https://www.google.com/search?' + new URLSearchParams({ q: name })}>Search Google</a>}
       </div>}
       {lookup?.status === 'unavailable' && <h1 className="empty-title">This search is unavailable.</h1>}
-      {showProfile && page === 1 ?
+      {askOpen && profile ? <div className="profile-ai-grid profile-ai-mode">
+        <div>
+          {pictures.length > 0 && <div className="ai-photo-strip" aria-label="Profile photos">
+            {pictures.map((url, index) => <img key={url} src={url} alt={profileName + ' photo ' + (index + 1)} />)}
+          </div>}
+          <ProfileAsk profile={profile} name={name} onClose={toggleAsk} />
+        </div>
+        <ProfileSources profile={profile} pictures={pictures} />
+      </div> : showProfile && page === 1 ?
         <>
           <div className="profile-ai">
-            <SearchOverview name={name} profile={profile} onAsk={askOpen ? undefined : toggleAsk} />
-            {askOpen ? <ProfileAsk profile={profile} name={name} onClose={toggleAsk} /> :
-              <div className="profile-ai-prompt">Have a question about this profile?
-                <button type="button" onClick={toggleAsk}>Ask AI</button>
-              </div>}
+            <SearchOverview key={name} name={name} profile={profile} pictures={pictures} onAsk={toggleAsk} />
           </div>
           <ProfileResults profile={profile} name={profileName} pictures={pictures} results={pageResults}
             newest={newest} newsLink={searchViewPath(profileName, 'news', newest, basePath)}
             action={example && <a className="use-example" href={sampleEditor}><SquarePen size={15} />Use template</a>}/>
         </> : showProfile ?
           <MoreProfileResults profile={profile} name={profileName} pictures={pictures}>
-            {askOpen && <ProfileAsk profile={profile} name={name} onClose={toggleAsk} />}
             <ResultCards pictures={pictures} results={pageResults} start={start} query={name} />
           </MoreProfileResults> :
           (profile || web) && <div className="results-grid">
             <div className="results-column">
-              {askOpen && profile && <ProfileAsk profile={profile} name={name} onClose={toggleAsk} />}
               {profile && view === 'images' ? <ImageGrid images={pictures.map(url => ({ title: profile.panel?.title ?? name, url, thumb: url }))} /> :
                 results.length > 0 ? <ResultCards pictures={pictures} results={pageResults} start={start} query={name} /> :
                   <p className="result-stats">No results in {viewLabels[view]} for “{name}”.</p>}
             </div>
           </div>}
-      <ResultPages page={page} total={total} goToPage={goToPage}/>
+      {!askOpen && <ResultPages page={page} total={total} goToPage={goToPage}/>}
       {profile && <a className="profile-top" href="#search-top"><ArrowUp size={16}/>Back to top</a>}
       {profile && !example && <div id="report-name" className="report" tabIndex={-1}>
         {!reporting && <button className="text-button" onClick={() => { setMessage(''); setReporting(true); }}>Report this name</button>}

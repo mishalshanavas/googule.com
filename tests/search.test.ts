@@ -96,9 +96,13 @@ test('the public debate overview keeps the side and expiry behind Show more', ()
   assert.match(html, /aria-expanded="false"/);
   assert.doesNotMatch(html, /Against|<time|· Ends/);
   assert.doesNotMatch(html, /End debate|Debate mode|Fictional sources|AI-generated examples/);
-  assert.equal(renderToStaticMarkup(createElement(SearchOverview, {
-    name: 'maple quill', profile: demoProfiles['Maple Quill'],
-  })), '');
+  const overview = renderToStaticMarkup(createElement(SearchOverview, {
+    name: 'maple quill', profile: demoProfiles['Maple Quill'], pictures: [], onAsk: () => {},
+  }));
+  assert.match(overview, /Profile overview/);
+  assert.match(overview, /Key facts/);
+  assert.match(overview, /Profile sources/);
+  assert.match(overview, /AI Mode/);
 });
 
 test('result favicons use distinct local marks and stay consistent for the same site', () => {

@@ -288,14 +288,7 @@ a.featured-result:hover strong { text-decoration: underline; text-underline-offs
   .search-header[data-profile] ~ .search-main { padding-top: 0; }
 }
 @media (max-width: 900px) { .create-shortcut { display: none; } }
-.profile-ai { position: relative; isolation: isolate; border-bottom: 1px solid var(--line); }
-.profile-ai::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-image: linear-gradient(color-mix(in srgb, var(--brand-bg) 64%, transparent), transparent) fill 0 / 0 / 0 100vw;
-}
+.profile-ai { display: flow-root; }
 .profile-ai-prompt { display: flex; align-items: center; gap: 16px; padding: 19px 0; font-size: 14px; }
 .profile-ai-prompt button, .profile-layout .profile-jumps button {
   flex: none;

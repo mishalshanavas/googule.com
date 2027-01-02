@@ -1,3 +1,4 @@
+import { demoProfiles, sampleName } from '../../packages/shared/demo-profiles';
 import { isIP } from 'node:net';
 import { RESULT_CATEGORIES, socialProfile } from '../../packages/shared/profile';
 import type { ProfileDraft } from '../../packages/shared/profile-draft';
@@ -56,14 +57,14 @@ const schema = object({
   name: text(80),
   panel: object({
     title: text(100), subtitle: text(100), description: text(600), source: text(180),
-    facts: { type: 'array', maxItems: 6, items: object({ label: text(60), value: text(180) }) },
-    questions: { type: 'array', maxItems: 4, items: object({ question: text(140), answer: text(400) }) },
+    facts: { type: 'array', maxItems: 10, items: object({ label: text(60), value: text(180) }) },
+    questions: { type: 'array', maxItems: 6, items: object({ question: text(140), answer: text(400) }) },
     relatedSearches: { type: 'array', maxItems: 6, items: text(80) },
     socialLinks: { type: 'array', maxItems: 10, items: text(180) },
   }),
-  results: { type: 'array', maxItems: 10, items: object({
+  results: { type: 'array', maxItems: 14, items: object({
     title: text(100), snippet: text(320), displayUrl: text(180),
-    category: { type: 'string', enum: ['', ...Object.keys(RESULT_CATEGORIES)] },
+    category: { type: 'string', description: 'Use stories for original profile stories and news only for published articles.', enum: ['', ...Object.keys(RESULT_CATEGORIES)] },
     date: text(10), featured: { type: 'boolean' },
   }) },
 });
@@ -109,7 +110,10 @@ function generatedDraft(data: ProfileDraft) {
   });
 }
 
+const benchmark = demoProfiles[sampleName];
 const roleplayInstructions = `Write a playful, larger-than-life Googule profile. Always hype up the person in the headline, bio and every result. Write like a delighted fan who knows their work. Give them a memorable nickname or title and turn specific details into vivid, affectionate praise.
+
+When the sources are rich enough, aim for at least ${benchmark.results.length} distinct results, including ${benchmark.results.filter(item => item.featured).length} featured cards, plus ${benchmark.panel?.facts?.length} facts, ${benchmark.panel?.questions?.length} answered questions and ${benchmark.panel?.relatedSearches?.length} related searches. Cover distinct projects, activities, milestones, techniques and resources across the source material. After writing the stories, look for additional supported results and reader questions before stopping. Aim for four news entries when you have that many distinct published articles. For a bio with no press, use supported material about the subject's work to build out the results. Keep entries compact enough for a 12 KiB profile. If the material is sparse, return the supported subset.
 
 Make the person the hero of each story. Vary the angles and use concrete details from the supplied material. For example, a person who repairs bikes might become "The neighborhood’s two-wheel whisperer" who "gets a rusty chain singing again." Use bold metaphors and obvious comic exaggeration. Avoid generic compliments, insults and invented claims about real awards, jobs, qualifications, rankings, endorsements or press coverage.
 
@@ -135,7 +139,7 @@ export async function generateDraft(input: ReturnType<typeof draftInput>, fetche
       headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
       body: JSON.stringify({
         model: process.env.OPENAI_PROFILE_MODEL || 'gpt-5.4-mini', store: false, reasoning: { effort: 'none' },
-        max_output_tokens: 4000,
+        max_output_tokens: 5500,
         instructions: roleplayInstructions,
         input: JSON.stringify({ name, source, ...(linkedPages.length && { linkedPages }) }),
         ...(domains.length ? { tools: [{ type: 'web_search', filters: { allowed_domains: domains } }],
